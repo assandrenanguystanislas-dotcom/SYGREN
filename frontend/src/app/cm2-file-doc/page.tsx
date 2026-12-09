@@ -7,7 +7,8 @@
 // cm2-files-view.tsx (bouton « Imprimer / PDF / Word » — window.open),
 // « Fermer » referme l'onglet (window.close).
 // Query params : year (année, requis), number (N° composition, requis),
-// secteur (id ou « hors », requis), t (token, requis).
+// centre (id du centre de composition ou « hors », requis), t (token,
+// requis).
 
 import { useSearchParams } from "next/navigation";
 
@@ -21,16 +22,16 @@ function Cm2FileDocPageInner() {
   const params = useSearchParams();
   const year = Number(params.get("year") ?? "");
   const number = Number(params.get("number") ?? "");
-  const secteur = params.get("secteur") ?? "";
+  const centre = params.get("centre") ?? "";
 
-  if (!params.get("year") || !params.get("number") || !secteur ||
+  if (!params.get("year") || !params.get("number") || !centre ||
       !Number.isFinite(year) || !Number.isFinite(number) ||
       year < 2000 || year > 2100 || number < 1 || number > 20) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
           <p className="text-sm text-destructive mb-3">
-            Paramètre manquant ou invalide (year, number et secteur requis)
+            Paramètre manquant ou invalide (year, number et centre requis)
           </p>
           <button
             onClick={() => window.close()}
@@ -47,7 +48,7 @@ function Cm2FileDocPageInner() {
     <Cm2FileDocument
       year={year}
       number={number}
-      secteur={secteur}
+      centre={centre}
       onClose={() => window.close()}
     />
   );

@@ -772,7 +772,8 @@ export interface SessionWithDetails extends EvaluationSession {
   completion_rate: number;
 }
 
-// === Task 84 — Fichiers CM2 par secteur (module Résultats) ===
+// === Task 84 — Fichiers CM2 (module Résultats) — groupés PAR CENTRE DE
+// COMPOSITION (rattachement exam_center_id des écoles, module Écoles) ===
 // Notes GÉNÉRÉES depuis le module Évaluations : aucune saisie ici. Les
 // « sessions » du fichier sont les ROUNDS de composition (année, N°)
 // détectés automatiquement dans les EvaluationSession du module
@@ -818,9 +819,9 @@ export interface Cm2SchoolGroup {
   students: Cm2StudentRow[];
 }
 
-export interface Cm2SectorGroup {
-  secteur_id: string | null;
-  secteur_name: string;
+export interface Cm2CenterGroup {
+  centre_id: string | null; // NULL = écoles sans centre de composition (« HORS CENTRE »)
+  centre_name: string;
   schools: Cm2SchoolGroup[];
 }
 
@@ -832,7 +833,7 @@ export interface Cm2FileData {
   round: Cm2Round;
   subjects: Cm2SubjectInfo[];
   c1_divisor: number;
-  groups: Cm2SectorGroup[];
+  groups: Cm2CenterGroup[];
   count: number;
   permissions: Cm2Permissions;
 }

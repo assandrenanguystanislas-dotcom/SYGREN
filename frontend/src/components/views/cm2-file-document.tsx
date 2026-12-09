@@ -1,7 +1,7 @@
 "use client";
 
-// === Document imprimable « FICHIER SECTEUR {X} — ÉLÈVES DE CM2 » (module
-// === Résultats — Task 86) ===
+// === Document imprimable « FICHIER CENTRE DE COMPOSITION {X} — ÉLÈVES DE
+// === CM2 » (module Résultats — Task 86) ===
 //
 // Demande utilisateur : « mettre aussi en version pdf et word imprimable »
 // — le fichier CM2 (Task 84/85 : notes GÉNÉRÉES depuis le module
@@ -20,9 +20,10 @@
 //
 // FIDÉLITÉ AU FICHIER : le document reprend À L'IDENTIQUE la mise en page
 // de l'export Excel (Task 84) validée par l'utilisateur :
-//   - 3 lignes de titres centrées : « FICHIER SECTEUR {X} — ÉLÈVES DE
-//     CM2 » / « IEP DABOU 1 — CODE IEP : 000045 — ANNÉE SCOLAIRE … » /
-//     « COMPOSITION N°X — notes issues du module Évaluations — C1 = … » ;
+//   - 3 lignes de titres centrées : « FICHIER CENTRE DE COMPOSITION {X} —
+//     ÉLÈVES DE CM2 » / « IEP DABOU 1 — CODE IEP : 000045 — ANNÉE
+//     SCOLAIRE … » / « COMPOSITION N°X — notes issues du module
+//     Évaluations — C1 = … » ;
 //   - bandeau gris par école « ECOLE : … — CODE : … — n élève(s) » ;
 //   - entête EXACTEMENT celle de la demande (CM2_HEADERS partagé avec
 //     l'Excel) : matricule, nom, prenoms, libecole, codeecole, libiep,
@@ -44,14 +45,14 @@ import { useState } from "react";
 
 import { cm2Api } from "@/lib/api";
 import {
-  cm2SecteurFileBase,
+  cm2CentreFileBase,
   CM2_HEADERS,
   CM2_IEP_CODE,
   CM2_IEP_LIB,
-  exportCm2SecteurExcel,
+  exportCm2CentreExcel,
 } from "@/lib/cm2-export";
 import { buildWordShell, canExportFiles, escHtml, ExportLockBadge, saveBlob } from "@/lib/doc-export";
-import type { Cm2FileData, Cm2SchoolGroup, Cm2SectorGroup } from "@/lib/types";
+import type { Cm2CenterGroup, Cm2FileData, Cm2SchoolGroup } from "@/lib/types";
 import {
   canPrintDocument,
   PrintLockBadge,
@@ -87,16 +88,16 @@ function fmtNote(n: number | null | undefined): string {
 }
 
 // === Titre du document (3 lignes — miroir de l'Excel, Task 84) ===
-function titleLines(group: Cm2SectorGroup, round: { year: number; number: number }) {
+function titleLines(group: Cm2CenterGroup, round: { year: number; number: number }) {
   return [
-    `FICHIER SECTEUR ${group.secteur_name} — ÉLÈVES DE CM2`,
+    `FICHIER CENTRE DE COMPOSITION ${group.centre_name} — ÉLÈVES DE CM2`,
     `IEP ${CM2_IEP_LIB} — CODE IEP : ${CM2_IEP_CODE} — ANNÉE SCOLAIRE ${round.year}-${round.year + 1}`,
     `COMPOSITION N°${round.number} — notes issues du module Évaluations — C1 = (exploitation + eveil + orthographe + math) / 8,5`,
   ];
 }
 
 // === Modèle WORD (.doc) — HTML MSO fidèle au document imprimé ===
-function buildWordHtml(group: Cm2SectorGroup, data: Cm2FileData): string {
+function buildWordHtml(group: Cm2CenterGroup, data: Cm2FileData): string {
   const [l1, l2, l3] = titleLines(group, data.round);
 
   const schoolTables = group.schools
@@ -179,12 +180,12 @@ ${schoolTables}
 export function Cm2FileDocument({
   year,
   number,
-  secteur,
+  centre,
   onClose,
 }: {
   year: number;
   number: number;
-  secteur: string; // id du secteur ou « hors » (HORS SECTEUR)
+  centre: string; // id du centre de composition ou « hors » (HORS CENTRE)
   onClose: () => void;
 }) {
   const role = usePrintRole();
@@ -197,8 +198,8 @@ export function Cm2FileDocument({
     queryFn: () => cm2Api.getFile(year, number),
   });
 
-  const group: Cm2SectorGroup | null = data
-    ? (data.groups.find((g) => (g.secteur_id ?? "hors") === secteur) ?? null)
+  const group: Cm2CenterGroup | null = data
+    ? (data.groups.find((g) => (g.centre_id ?? "hors") === centre) ?? null)
     : null;
   const nStudents = group
     ? group.schools.reduce((n, s) => n + s.students.length, 0)
@@ -211,7 +212,7 @@ export function Cm2FileDocument({
       const html = buildWordHtml(group, data);
       saveBlob(
         new Blob(["\ufeff", html], { type: "application/msword;charset=utf-8" }),
-        `${cm2SecteurFileBase(data.round, group.secteur_name)}.doc`,
+        `${cm2CentreFileBase(data.round, group.centre_name)}.doc`,
       );
     } finally {
       setExporting(null);
@@ -222,9 +223,9 @@ export function Cm2FileDocument({
     if (!group || !data) return;
     setExporting("xlsx");
     try {
-      await exportCm2SecteurExcel(
-        { round: data.round, secteurName: group.secteur_name, schools: group.schools },
-        `${cm2SecteurFileBase(data.round, group.secteur_name)}.xlsx`,
+      await exportCm2CentreExcel(
+        { round: data.round, centreName: group.centre_name, schools: group.schools },
+        `${cm2CentreFileBase(data.round, group.centre_name)}.xlsx`,
       );
     } finally {
       setExporting(null);
@@ -266,7 +267,7 @@ export function Cm2FileDocument({
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
           <p className="text-sm text-destructive mb-3">
-            Secteur introuvable dans le fichier CM2 N°{number} — {year}
+            Centre de composition introuvable dans le fichier CM2 N°{number} — {year}
           </p>
           <button
             onClick={onClose}
@@ -286,7 +287,7 @@ export function Cm2FileDocument({
       {/* Barre d'outils (masquée à l'impression) */}
       <div className="sticky top-0 z-10 flex items-center justify-between bg-white border-b px-4 py-2 print:hidden">
         <h3 className="font-semibold text-sm">
-          Fichier CM2 — secteur {group.secteur_name} · Composition N°{data.round.number} —{" "}
+          Fichier CM2 — centre {group.centre_name} · Composition N°{data.round.number} —{" "}
           {data.round.year} · {nStudents} élève(s)
         </h3>
         <div className="flex items-center gap-2">

@@ -20,14 +20,21 @@
 //   - Total = Σ notes (dès 1 note) et C1 = Σ / 8,5 (dès les 4 notes —
 //     barèmes CM réels 2–50 / 2–20 : 170/20 = 8,5, soit la moyenne /20)
 //     calculés par le serveur, rafraîchis en continu ;
+//   - Groupement PAR CENTRE DE COMPOSITION (demande : « mettre le fichier
+//     CM2 par centre de composition en se référant au module école ») :
+//     chaque école est rattachée à un centre d'examen dans le MODULE
+//     ÉCOLES (exam_center_id) — les écoles sans centre forment le groupe
+//     « HORS CENTRE » ; le périmètre par rôle est inchangé ;
 //   - Périmètre par rôle : admin/inspector = tout, conseiller = son
-//     secteur, director = son école, teacher = ses classes CM2 ;
+//     secteur (écoles visibles inchangées), director = son école,
+//     teacher = ses classes CM2 ;
 //   - Table écran : entête EXACTEMENT celle de la demande (13 colonnes,
 //     mêmes libellés et même ordre que l'export Excel) — matricule, nom,
 //     prenoms, libecole, codeecole, libiep, iep, exploitation, eveil,
 //     orthographe, math, Total, C1 ; iep = 000045, libiep = DABOU 1 ;
-//   - Export Excel PAR SECTEUR (Super Admin) — les 13 colonnes exactes de
-//     la demande (lib/cm2-export.ts), notes péremplies + formules ;
+//   - Export Excel PAR CENTRE DE COMPOSITION (Super Admin) — les 13
+//     colonnes exactes de la demande (lib/cm2-export.ts), notes
+//     péremplies + formules ;
 //   - PDF / WORD imprimables (Task 86) — route dédiée /cm2-file-doc
 //     ouverte dans un nouvel onglet (admin + Admin IEP ; Word réservé au
 //     Super Admin côté route, print-guard + doc-export).
@@ -41,6 +48,7 @@ import {
   FileDown,
   FileSpreadsheet,
   Loader2,
+  MapPin,
   Printer,
   School,
   Users,
@@ -50,10 +58,10 @@ import { toast } from "sonner";
 import { cm2Api } from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
 import {
-  cm2SecteurFileBase,
+  cm2CentreFileBase,
   CM2_IEP_CODE,
   CM2_IEP_LIB,
-  exportCm2SecteurExcel,
+  exportCm2CentreExcel,
 } from "@/lib/cm2-export";
 import { canPrintInternal } from "@/lib/print-guard";
 import type { Cm2StudentRow, Cm2SubjectInfo } from "@/lib/types";
@@ -96,7 +104,7 @@ export function Cm2FilesView() {
   // complète (Word réservé au Super Admin).
   const canPrint = canPrintInternal(user?.role);
   const [roundKey, setRoundKey] = useState<string>(""); // « année-N° »
-  const [secteurFilter, setSecteurFilter] = useState<string>("all");
+  const [centreFilter, setCentreFilter] = useState<string>("all");
   const [exporting, setExporting] = useState(false);
 
   // Rounds de composition détectés dans le module Évaluations — les
@@ -136,15 +144,15 @@ export function Cm2FilesView() {
   const notated =
     rounds.find((r) => r.year === year && r.number === number)?.notated ?? 0;
 
-  // === Export Excel par secteur ===
-  const selectedSectorName =
-    secteurFilter === "all" ? null : secteurFilter === "hors" ? "HORS SECTEUR" : secteurFilter;
+  // === Export Excel par centre de composition ===
+  const selectedCentreName =
+    centreFilter === "all" ? null : centreFilter === "hors" ? "HORS CENTRE" : centreFilter;
 
   // === Version PDF / Word imprimable (Task 86) — route dédiée
   // /cm2-file-doc ouverte dans un nouvel onglet avec le token, même
   // pattern que les autres documents officiels (students-view). ===
   function openCm2Doc() {
-    if (!year || !number || !selectedSectorName) return;
+    if (!year || !number || !selectedCentreName) return;
     let token = "";
     try {
       const raw = localStorage.getItem("sygren-auth");
@@ -153,27 +161,27 @@ export function Cm2FilesView() {
       /* token absent — l'API refusera, la page l'affichera */
     }
     const url = `${window.location.origin}/cm2-file-doc?year=${year}&number=${number}` +
-      `&secteur=${encodeURIComponent(secteurFilter)}&t=${encodeURIComponent(token)}`;
+      `&centre=${encodeURIComponent(centreFilter)}&t=${encodeURIComponent(token)}`;
     window.open(url, "_blank");
   }
   const handleExport = async () => {
-    if (!file || !selectedSectorName) return;
+    if (!file || !selectedCentreName) return;
     const group =
-      secteurFilter === "hors"
-        ? file.groups.find((g) => g.secteur_id === null)
-        : file.groups.find((g) => g.secteur_id === secteurFilter);
+      centreFilter === "hors"
+        ? file.groups.find((g) => g.centre_id === null)
+        : file.groups.find((g) => g.centre_id === centreFilter);
     if (!group || group.schools.length === 0) {
-      toast.error("Aucune école dans ce secteur");
+      toast.error("Aucune école dans ce centre de composition");
       return;
     }
     setExporting(true);
     try {
-      await exportCm2SecteurExcel(
-        { round: file.round, secteurName: group.secteur_name, schools: group.schools },
-        `${cm2SecteurFileBase(file.round, group.secteur_name)}.xlsx`,
+      await exportCm2CentreExcel(
+        { round: file.round, centreName: group.centre_name, schools: group.schools },
+        `${cm2CentreFileBase(file.round, group.centre_name)}.xlsx`,
       );
       toast.success(
-        `Fichier Excel « ${group.secteur_name} » généré (${group.schools.length} école(s))`,
+        `Fichier Excel « ${group.centre_name} » généré (${group.schools.length} école(s))`,
       );
     } catch {
       toast.error("Échec de la génération du fichier Excel");
@@ -182,14 +190,14 @@ export function Cm2FilesView() {
     }
   };
 
-  // Groupes visibles selon le filtre secteur.
+  // Groupes visibles selon le filtre centre de composition.
   const visibleGroups = useMemo(() => {
     if (!file) return [];
-    if (secteurFilter === "all") return file.groups;
+    if (centreFilter === "all") return file.groups;
     return file.groups.filter((g) =>
-      secteurFilter === "hors" ? g.secteur_id === null : g.secteur_id === secteurFilter,
+      centreFilter === "hors" ? g.centre_id === null : g.centre_id === centreFilter,
     );
-  }, [file, secteurFilter]);
+  }, [file, centreFilter]);
 
   const totalVisible = visibleGroups.reduce(
     (n, g) => n + g.schools.reduce((m, s) => m + s.students.length, 0),
@@ -209,13 +217,13 @@ export function Cm2FilesView() {
                 <FileSpreadsheet className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="font-semibold text-base">Fichiers CM2 — par secteur</h2>
+                <h2 className="font-semibold text-base">Fichiers CM2 — par centre de composition</h2>
                 <p className="text-xs text-muted-foreground">
                   {noRounds
                     ? "Aucune composition d'évaluation — les fichiers apparaissent dès que les écoles ouvrent leurs compositions dans le module Évaluations"
                     : !file
                       ? "Choisissez une composition pour consulter le fichier"
-                      : "Notes générées automatiquement depuis le module Évaluations — aucune saisie ici"}
+                      : "Notes générées automatiquement depuis le module Évaluations — regroupement selon les centres de composition du module Écoles"}
                 </p>
               </div>
             </div>
@@ -240,7 +248,7 @@ export function Cm2FilesView() {
                 value={roundKey}
                 onValueChange={(v) => {
                   setRoundKey(v);
-                  setSecteurFilter("all");
+                  setCentreFilter("all");
                 }}
                 disabled={roundsLoading || rounds.length === 0}
               >
@@ -262,24 +270,24 @@ export function Cm2FilesView() {
               </Select>
             </div>
 
-            {/* Filtre secteur */}
+            {/* Filtre centre de composition (rattachement module Écoles) */}
             <div className="space-y-1.5 flex-1 max-w-[280px] min-w-[200px] min-w-0">
               <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
-                <School className="w-3 h-3" /> Secteur
+                <MapPin className="w-3 h-3" /> Centre de composition
               </label>
               <Select
-                value={secteurFilter}
-                onValueChange={setSecteurFilter}
+                value={centreFilter}
+                onValueChange={setCentreFilter}
                 disabled={!file || file.groups.length === 0}
               >
                 <SelectTrigger className="w-full overflow-hidden">
-                  <SelectValue placeholder="Tous les secteurs" />
+                  <SelectValue placeholder="Tous les centres de composition" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Tous les secteurs</SelectItem>
+                  <SelectItem value="all">Tous les centres de composition</SelectItem>
                   {file?.groups.map((g) => (
-                    <SelectItem key={g.secteur_id ?? "hors"} value={g.secteur_id ?? "hors"}>
-                      {g.secteur_name}
+                    <SelectItem key={g.centre_id ?? "hors"} value={g.centre_id ?? "hors"}>
+                      {g.centre_name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -292,32 +300,32 @@ export function Cm2FilesView() {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={!selectedSectorName || !file}
+                disabled={!selectedCentreName || !file}
                 onClick={openCm2Doc}
                 title={
-                  selectedSectorName
-                    ? "Ouvrir la version imprimable (PDF / Word) du fichier du secteur"
-                    : "Choisissez un secteur pour ouvrir sa version imprimable"
+                  selectedCentreName
+                    ? "Ouvrir la version imprimable (PDF / Word) du fichier du centre de composition"
+                    : "Choisissez un centre de composition pour ouvrir sa version imprimable"
                 }
               >
                 <Printer className="w-4 h-4 mr-1.5" />
-                {selectedSectorName
-                  ? `Imprimer / PDF / Word — ${selectedSectorName}`
-                  : "Imprimer / PDF / Word (choisir un secteur)"}
+                {selectedCentreName
+                  ? `Imprimer / PDF / Word — ${selectedCentreName}`
+                  : "Imprimer / PDF / Word (choisir un centre)"}
               </Button>
             )}
 
-            {/* Export Excel par secteur (Super Admin) */}
+            {/* Export Excel par centre de composition (Super Admin) */}
             {canExport && (
               <Button
                 size="sm"
                 variant="outline"
-                disabled={!selectedSectorName || exporting || !file}
+                disabled={!selectedCentreName || exporting || !file}
                 onClick={handleExport}
                 title={
-                  selectedSectorName
-                    ? "Générer le fichier Excel du secteur (13 colonnes)"
-                    : "Choisissez un secteur pour exporter son fichier"
+                  selectedCentreName
+                    ? "Générer le fichier Excel du centre de composition (13 colonnes)"
+                    : "Choisissez un centre de composition pour exporter son fichier"
                 }
               >
                 {exporting ? (
@@ -325,9 +333,9 @@ export function Cm2FilesView() {
                 ) : (
                   <FileDown className="w-4 h-4 mr-1.5" />
                 )}
-                {selectedSectorName
-                  ? `Exporter Excel — ${selectedSectorName}`
-                  : "Exporter Excel (choisir un secteur)"}
+                {selectedCentreName
+                  ? `Exporter Excel — ${selectedCentreName}`
+                  : "Exporter Excel (choisir un centre)"}
               </Button>
             )}
           </div>
@@ -399,7 +407,7 @@ export function Cm2FilesView() {
       ) : (
         <div className="space-y-4">
           {visibleGroups.map((g) => (
-            <SectorCard key={g.secteur_id ?? "hors"} group={g} subjects={subjects} />
+            <CenterCard key={g.centre_id ?? "hors"} group={g} subjects={subjects} />
           ))}
           {visibleGroups.length === 0 && (
             <Card>
@@ -414,15 +422,16 @@ export function Cm2FilesView() {
   );
 }
 
-// === Carte d'un secteur : bandeau + écoles + lignes élèves (lecture seule) ===
-interface SectorCardProps {
-  group: { secteur_id: string | null; secteur_name: string; schools: {
+// === Carte d'un centre de composition : bandeau + écoles + lignes élèves
+// (lecture seule). Le centre est celui du MODULE ÉCOLES (exam_center_id) ===
+interface CenterCardProps {
+  group: { centre_id: string | null; centre_name: string; schools: {
     school_id: string; school_name: string; school_code: string; students: Cm2StudentRow[];
   }[] };
   subjects: Cm2SubjectInfo[];
 }
 
-function SectorCard({ group, subjects }: SectorCardProps) {
+function CenterCard({ group, subjects }: CenterCardProps) {
   const [collapsed, setCollapsed] = useState(false);
   const nSchools = group.schools.length;
   const nStudents = group.schools.reduce((n, s) => n + s.students.length, 0);
@@ -445,8 +454,8 @@ function SectorCard({ group, subjects }: SectorCardProps) {
             ) : (
               <ChevronUp className="w-4 h-4 text-muted-foreground" />
             )}
-            <School className="w-4 h-4 text-primary shrink-0" />
-            <span className="truncate font-semibold">{group.secteur_name}</span>
+            <MapPin className="w-4 h-4 text-primary shrink-0" />
+            <span className="truncate font-semibold">{group.centre_name}</span>
           </span>
           <span className="flex items-center gap-2 text-xs font-normal text-muted-foreground shrink-0">
             <Badge variant="outline" className="text-[11px]">

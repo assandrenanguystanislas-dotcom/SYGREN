@@ -1,6 +1,7 @@
 "use client";
 
-// === Export Excel du FICHIER CM2 PAR SECTEUR (module Résultats — Task 84) ===
+// === Export Excel du FICHIER CM2 PAR CENTRE DE COMPOSITION (module
+// Résultats — Task 84) ===
 //
 // Demande : « les fichiers concernent uniquement les élèves de CM2 ; ces
 // fichiers doivent être dans le module Résultats » — libellés de colonnes
@@ -12,12 +13,13 @@
 //
 // Task 84 : les notes NE SONT PAS SAISIES dans le module Résultats — elles
 // sont GÉNÉRÉES depuis le module Évaluations (compositions) et exportées
-// PÉREMPLIES. Structure reprise À L'IDENTIQUE des fichiers par secteur CP
-// (Task 82) : 3 lignes de titres fusionnées A:M, ligne d'en-têtes sombre,
-// bandeau gris par école « ECOLE : … — CODE : … — n élève(s) », Total =
-// SOMME dès 1 note, C1 = Σ/8,5 dès les 4 notes (formules live), A4 paysage
-// échelle 68 %, marges 0,3", en-têtes répétés (4:4), volets figés sous les
-// en-têtes, zoom 85 %.
+// PÉREMPLIES. Structure reprise À L'IDENTIQUE des fichiers CP Task 82 :
+// 3 lignes de titres fusionnées A:M, ligne d'en-têtes sombre, bandeau gris
+// par école « ECOLE : … — CODE : … — n élève(s) », Total = SOMME dès 1
+// note, C1 = Σ/8,5 dès les 4 notes (formules live), A4 paysage échelle
+// 68 %, marges 0,3", en-têtes répétés (4:4), volets figés sous les
+// en-têtes, zoom 85 %. Le fichier est produit PAR CENTRE DE COMPOSITION
+// (rattachement exam_center_id des écoles — module Écoles).
 //
 // Politique d'accès : production de fichiers réservée au Super Admin
 // (canExportFiles — même règle anti-fuite que les autres exports).
@@ -66,19 +68,19 @@ function sanitize(name: string): string {
   return name.trim().replace(/\s+/g, "-").replace(/\//g, "-");
 }
 
-/** Base du nom de fichier : FICHIER-CM2-{SECTEUR}-S{composition}-{année}.xlsx */
-export function cm2SecteurFileBase(round: Cm2Round, secteurName: string): string {
-  return `FICHIER-CM2-${sanitize(secteurName)}-S${round.number}-${round.year}`;
+/** Base du nom de fichier : FICHIER-CM2-{CENTRE}-S{composition}-{année}.xlsx */
+export function cm2CentreFileBase(round: Cm2Round, centreName: string): string {
+  return `FICHIER-CM2-${sanitize(centreName)}-S${round.number}-${round.year}`;
 }
 
 export interface Cm2ExportInput {
   round: Cm2Round;
-  secteurName: string;
+  centreName: string; // nom du centre de composition (ou « HORS CENTRE »)
   schools: Cm2SchoolGroup[];
 }
 
-/** Génère le fichier Excel du secteur (notes péremplies + formules Total/C1). */
-export async function exportCm2SecteurExcel(
+/** Génère le fichier Excel du centre de composition (notes péremplies + formules Total/C1). */
+export async function exportCm2CentreExcel(
   input: Cm2ExportInput,
   filename: string,
 ): Promise<void> {
@@ -102,7 +104,7 @@ export async function exportCm2SecteurExcel(
   // --- 3 lignes de titres fusionnées A:M ---
   const titles = [
     {
-      text: `FICHIER SECTEUR ${input.secteurName} — ÉLÈVES DE CM2`,
+      text: `FICHIER CENTRE DE COMPOSITION ${input.centreName} — ÉLÈVES DE CM2`,
       size: 14, bold: true, color: undefined as string | undefined, italic: false,
     },
     {

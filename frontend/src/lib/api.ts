@@ -1674,9 +1674,10 @@ export const pdaApi = {
   },
 };
 
-// === Task 84 — Fichiers CM2 par secteur (module Résultats) ===
+// === Task 84 — Fichiers CM2 par centre de composition (module Résultats) ===
 // Notes GÉNÉRÉES depuis le module Évaluations (lecture seule) : les rounds
-// (année, N° de composition) sont détectés automatiquement.
+// (année, N° de composition) sont détectés automatiquement. Groupement par
+// centre de composition (rattachement exam_center_id — module Écoles).
 export const cm2Api = {
   listRounds: () =>
     apiFetch<{ rounds: Cm2Round[]; count: number }>("/api/cm2/rounds"),
