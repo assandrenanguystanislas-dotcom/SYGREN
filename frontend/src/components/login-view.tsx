@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { GraduationCap, Loader2, Lock, User as UserIcon, KeyRound, UserPlus } from "lucide-react";
+import { GraduationCap, Loader2, Lock, User as UserIcon, KeyRound, UserPlus, TimerReset } from "lucide-react";
 import { toast } from "sonner";
 
 import { useAuthStore } from "@/lib/auth-store";
@@ -40,6 +40,9 @@ type LoginValues = z.infer<typeof loginSchema>;
 
 export function LoginView() {
   const login = useAuthStore((s) => s.login);
+  // Déconnexion automatique (20 min d'inactivité) : bannière « Session
+  // expirée » + bouton « Se reconnecter » (demande utilisateur).
+  const sessionExpired = useAuthStore((s) => s.sessionExpired);
   const [submitting, setSubmitting] = useState(false);
   // Task 26 — ajout de l'onglet « Parent » : code ET mot de passe = numéro
   // de téléphone. Tout le reste est grisé pour le parent sauf le Portail
@@ -107,6 +110,14 @@ export function LoginView() {
     resolver: zodResolver(loginSchema),
     defaultValues: { identifier: "", password: "" },
   });
+
+  // Session expirée : le curseur est déjà posé dans le champ identifiant —
+  // l'utilisateur n'a plus qu'à saisir ses identifiants pour se reconnecter.
+  useEffect(() => {
+    if (sessionExpired) {
+      form.setFocus("identifier");
+    }
+  }, [sessionExpired, form]);
 
   async function onSubmit(values: LoginValues) {
     setSubmitting(true);
@@ -234,6 +245,24 @@ export function LoginView() {
             </CardHeader>
 
             <CardContent className="relative pb-5">
+            {/* Déconnexion automatique (20 min d'inactivité) — bannière « Session
+                expirée » : explique POURQUOI l'utilisateur est revenu à l'écran de
+                connexion et l'invite à se reconnecter (demande utilisateur). */}
+            {sessionExpired && (
+              <div
+                className="relative mb-4 flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-amber-900"
+                role="alert"
+              >
+                <TimerReset className="w-4 h-4 mt-0.5 shrink-0" />
+                <div className="text-xs leading-relaxed">
+                  <p className="font-semibold">Session expirée</p>
+                  <p>
+                    Votre session a été fermée après 20 minutes d&apos;inactivité.
+                    Veuillez vous reconnecter pour continuer.
+                  </p>
+                </div>
+              </div>
+            )}
             {/* Sélecteur de fonction (pills animées — 4 onglets depuis la Task 26) */}
             <div className="relative flex p-1 bg-muted rounded-full mb-5">
               {/* Fond coulissant animé — position calculée par index (générique) */}
@@ -336,6 +365,9 @@ export function LoginView() {
                       <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                       Connexion en cours…
                     </>
+                  ) : sessionExpired ? (
+                    // Déconnexion automatique → libellé « Se reconnecter » (demande utilisateur)
+                    "Se reconnecter"
                   ) : (
                     "Se connecter"
                   )}

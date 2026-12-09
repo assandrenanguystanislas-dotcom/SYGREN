@@ -10,6 +10,7 @@ import { authApi } from "@/lib/api";
 
 import { Providers } from "@/components/providers";
 import { useAuthStore } from "@/lib/auth-store";
+import { useIdleLogout } from "@/lib/idle-logout";
 import { LoginView } from "@/components/login-view";
 import {
   DashboardShell,
@@ -112,6 +113,12 @@ function AppContent() {
   const refreshModules = useAuthStore((s) => s.refreshModules);
   const mustChangePassword = useAuthStore((s) => s.mustChangePassword);
   const clearMustChangePassword = useAuthStore((s) => s.clearMustChangePassword);
+  // Déconnexion automatique après 20 minutes d'inactivité (demande
+  // utilisateur) : le hook s'active dès qu'un token est présent — toute la
+  // session (dashboard, saisie de notes, documents…) est couverte. Après
+  // expiration, le store passe sessionExpired=true et le rendu ci-dessous
+  // bascule vers LoginView avec la bannière « Se reconnecter ».
+  useIdleLogout();
   // Active view persistée dans l'URL hash (#students, #sessions, etc.) pour
   // survivre au refresh + intégrer le bouton back/forward du navigateur.
   // Lazy init : lit le hash au premier render (survit au refresh).

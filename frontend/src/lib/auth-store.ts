@@ -15,6 +15,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { User } from "./types";
 import { authApi } from "./api";
+import { markNowActive } from "./activity";
 
 interface AuthState {
   token: string | null;
@@ -24,11 +25,18 @@ interface AuthState {
   mustChangePassword: boolean;
   // Architecture D — Liste des modules accessibles au user (pour nav dynamique)
   modules: string[];
+  // Déconnexion automatique (20 min d'inactivité) : vrai quand la session a
+  // été fermée PAR LE SYSTÈME — l'écran de connexion affiche alors la bannière
+  // « Session expirée » et le bouton « Se reconnecter ». Transient (non
+  // persisté) : une déconnexion MANUELLE ne déclenche jamais cette bannière.
+  sessionExpired: boolean;
 
   /** Tente une connexion et stocke le token. */
   login: (identifier: string, password: string) => Promise<User>;
   /** Déconnexion : purge le token et le profil. */
   logout: () => void;
+  /** Déconnexion AUTOMATIQUE (inactivité 20 min) : purge + marque « session expirée ». */
+  logoutExpired: () => void;
   /** Recharge le profil depuis l'API (utile après rafraîchissement). */
   refreshUser: () => Promise<User | null>;
   /** Marque le store comme hydraté (appelé par useHydrateAuth). */
@@ -50,12 +58,17 @@ export const useAuthStore = create<AuthState>()(
       hydrated: false,
       mustChangePassword: false,
       modules: [],
+      sessionExpired: false,
 
       login: async (identifier, password) => {
         set({ loading: true });
         try {
           const { token, user, must_change_password } = await authApi.login(identifier, password);
-          set({ token, user, loading: false, mustChangePassword: must_change_password });
+          // Session (re)commencée : horloge d'inactivité remise à zéro (sinon
+          // un ancien timestamp d'avant la déconnexion fermerait la session
+          // fraîchement ouverte) + la bannière « session expirée » disparaît.
+          markNowActive();
+          set({ token, user, loading: false, mustChangePassword: must_change_password, sessionExpired: false });
           // Fetch modules en arrière-plan (non bloquant)
           get().refreshModules().catch(() => {});
           return user;
@@ -66,7 +79,15 @@ export const useAuthStore = create<AuthState>()(
       },
 
       logout: () => {
-        set({ token: null, user: null, mustChangePassword: false, modules: [] });
+        // Déconnexion MANUELLE (bouton « Déconnexion ») : jamais de bannière
+        // « session expirée ».
+        set({ token: null, user: null, mustChangePassword: false, modules: [], sessionExpired: false });
+      },
+
+      logoutExpired: () => {
+        // Déconnexion AUTOMATIQUE après 20 minutes d'inactivité : l'écran de
+        // connexion affiche la bannière « Session expirée » + « Se reconnecter ».
+        set({ token: null, user: null, mustChangePassword: false, modules: [], sessionExpired: true });
       },
 
       refreshUser: async () => {
@@ -79,7 +100,7 @@ export const useAuthStore = create<AuthState>()(
           get().refreshModules().catch(() => {});
           return user;
         } catch {
-          // Token expiré ou invalide → déconnexion
+          // Token expiré ou invalide → déconnexion (technique, sans bannière)
           set({ token: null, user: null, modules: [] });
           return null;
         }
@@ -108,6 +129,9 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: "sygren-auth",
+      // sessionExpired VOLONTAirement hors persistance : transient (une
+      // bannière d'expiration ne doit pas survivre à un rafraîchissement —
+      // le hook useIdleLogout re-ferme la session si l'absence dépasse 20 min).
       partialize: (state) => ({
         token: state.token,
         user: state.user,
