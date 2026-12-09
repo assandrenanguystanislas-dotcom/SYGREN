@@ -426,7 +426,12 @@ func BulkUpsertGrades(w http.ResponseWriter, r *http.Request) {
 
         // Fix E : recompute les moyennes précalculées pour la session (toutes les
         // notes de la session sont impactées — batch recompute).
-        _ = recomputeSessionResults(req.SessionID)
+        // OPTIM STOCKAGE NEON : recompute SEULEMENT si au moins une note a
+        // réellement été créée ou modifiée — un appel sans changement (valeur
+        // identique, appel réseau redondant) ne réécrit plus la session entière.
+        if saved > 0 || updated > 0 {
+                _ = recomputeSessionResults(req.SessionID)
+        }
 
         jsonResponse(w, http.StatusOK, map[string]interface{}{
                 "status":           "ok",
@@ -564,7 +569,11 @@ func BulkDeleteGrades(w http.ResponseWriter, r *http.Request) {
 
         // Les moyennes précalculées changent → recompute pour toute la session
         // (idempotent — couvre les filtres classe et élève).
-        _ = recomputeSessionResults(sessionID)
+        // OPTIM STOCKAGE NEON : recompute SEULEMENT si au moins une note a été
+        // supprimée — une suppression sans cible ne déclenche plus de réécriture.
+        if res.RowsAffected > 0 {
+                _ = recomputeSessionResults(sessionID)
+        }
 
         jsonResponse(w, http.StatusOK, map[string]interface{}{
                 "status":  "ok",

@@ -751,30 +751,96 @@ func recomputeStudentSessionResult(studentID, sessionID string) error {
 }
 
 // recomputeSessionResults recalcule les moyennes de TOUS les élèves d'une session
-// (batch). Utilisé par le backfill au démarrage.
+// (batch). Utilisé par le backfill au démarrage et après chaque sauvegarde /
+// suppression de notes.
+//
+// OPTIM STOCKAGE NEON — écriture DIFFÉRENTIELLE : on compare les résultats
+// recalculés aux lignes existantes et on n'écrit que la différence (créations,
+// mises à jour réelles, lignes obsolètes). Avant : DELETE de TOUTES les lignes
+// de la session + réinsertion complète à CHAQUE appel — chaque sauvegarde de
+// notes réécrivait la session entière (2,81 M de lignes réécrites depuis
+// octobre pour 14 k notes saisies), générant des Go de WAL que Neon conserve
+// dans son stockage → dépassement du quota (blocage « 5 GB consommés »).
+// À résultats identiques, cette version n'écrit RIEN : le WAL chute d'un
+// facteur 50-100 et les données finales sont strictement les mêmes.
 func recomputeSessionResults(sessionID string) error {
         results, err := computeSessionResults(sessionID)
         if err != nil {
                 return err
         }
-        // Nettoie les anciennes lignes pour cette session (remplacement complet).
-        database.DB.Where("session_id = ?", sessionID).Delete(&models.StudentSessionResult{})
-        if len(results.Results) == 0 {
-                return nil
+
+        // Lignes existantes de la session, indexées par élève.
+        var existing []models.StudentSessionResult
+        database.DB.Where("session_id = ?", sessionID).Find(&existing)
+        existingByStudent := make(map[string]models.StudentSessionResult, len(existing))
+        for _, e := range existing {
+                existingByStudent[e.StudentID] = e
         }
-        batch := make([]models.StudentSessionResult, 0, len(results.Results))
+
+        resultsByStudent := make(map[string]StudentResult, len(results.Results))
+        var toCreate []models.StudentSessionResult
+        var toUpdate []models.StudentSessionResult
         for _, r := range results.Results {
-                batch = append(batch, models.StudentSessionResult{
-                        StudentID:    r.StudentID,
-                        SessionID:    sessionID,
-                        ClassID:      r.ClassID,
-                        ClassLevel:   r.ClassLevel,
-                        Average:      r.Average,
-                        AverageScale: r.AverageScale,
-                        HasAverage:   r.HasAverage,
-                })
+                resultsByStudent[r.StudentID] = r
+                e, ok := existingByStudent[r.StudentID]
+                if !ok {
+                        // Élève absent des lignes existantes → création.
+                        toCreate = append(toCreate, models.StudentSessionResult{
+                                StudentID:    r.StudentID,
+                                SessionID:    sessionID,
+                                ClassID:      r.ClassID,
+                                ClassLevel:   r.ClassLevel,
+                                Average:      r.Average,
+                                AverageScale: r.AverageScale,
+                                HasAverage:   r.HasAverage,
+                        })
+                        continue
+                }
+                // Mise à jour UNIQUEMENT si une valeur a réellement changé
+                // (élève déplacé de classe, note saisie/modifiée, échelle…).
+                if e.ClassID != r.ClassID || e.ClassLevel != r.ClassLevel ||
+                        e.Average != r.Average || e.AverageScale != r.AverageScale ||
+                        e.HasAverage != r.HasAverage {
+                        e.ClassID = r.ClassID
+                        e.ClassLevel = r.ClassLevel
+                        e.Average = r.Average
+                        e.AverageScale = r.AverageScale
+                        e.HasAverage = r.HasAverage
+                        toUpdate = append(toUpdate, e)
+                }
         }
-        return database.DB.CreateInBatches(batch, 100).Error
+
+        // Lignes obsolètes : l'élève n'a plus de résultat pour cette session
+        // (retiré, classe exemptée après coup, etc.).
+        var staleIDs []string
+        for _, e := range existing {
+                if _, ok := resultsByStudent[e.StudentID]; !ok {
+                        staleIDs = append(staleIDs, e.ID)
+                }
+        }
+        if len(staleIDs) > 0 {
+                if err := database.DB.Where("id IN ?", staleIDs).
+                        Delete(&models.StudentSessionResult{}).Error; err != nil {
+                        return err
+                }
+        }
+        for i := range toUpdate {
+                if err := database.DB.Model(&models.StudentSessionResult{}).
+                        Where("id = ?", toUpdate[i].ID).
+                        Updates(map[string]interface{}{
+                                "class_id":     toUpdate[i].ClassID,
+                                "class_level":  toUpdate[i].ClassLevel,
+                                "average":      toUpdate[i].Average,
+                                "average_scale": toUpdate[i].AverageScale,
+                                "has_average":  toUpdate[i].HasAverage,
+                        }).Error; err != nil {
+                        return err
+                }
+        }
+        if len(toCreate) > 0 {
+                return database.DB.CreateInBatches(toCreate, 100).Error
+        }
+        return nil
 }
 
 // BackfillStudentSessionResults reconstruit la table student_session_results
