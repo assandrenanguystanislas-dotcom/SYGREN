@@ -843,24 +843,29 @@ func recomputeSessionResults(sessionID string) error {
         return nil
 }
 
-// BackfillStudentSessionResults reconstruit la table student_session_results
-// au démarrage si elle est vide. Itère toutes les sessions avec notes valides
+// BackfillStudentSessionResults CONVERGE la table student_session_results avec
+// le calcul courant au démarrage : itère toutes les sessions avec notes valides
 // (closed/validated/open ET archived — les notes archivées restent valides
 // pour le palmarès et le bilan) et recalcule les moyennes de leurs élèves.
+//
+// OPTIM STOCKAGE NEON — depuis le recompute DIFFÉRENTIEL (voir ci-dessus),
+// la convergence au démarrage n'écrit QUE la différence réelle entre les
+// lignes stockées et le calcul courant : après la première convergence, un
+// boot sans changement n'écrit RIEN (WAL ≈ 0). L'ancien comportement — ne
+// tourner que si la table est VIDE — laissait la table diverger du calcul
+// courant (élèves ajoutés/déplacés après la dernière saisie de notes,
+// matières ou exemptions modifiées) : le palmarès, qui agrège CES lignes,
+// oubliait les nouveaux élèves. La convergence au boot garantit un cache
+// toujours juste pour un coût de stockage quasi nul (lectures seules les
+// boots suivants).
 func BackfillStudentSessionResults() {
-        var count int64
-        database.DB.Model(&models.StudentSessionResult{}).Count(&count)
-        if count > 0 {
-                log.Println("[backfill] student_session_results déjà peuplée (", count, "lignes) — skip")
-                return
-        }
         var sessions []models.EvaluationSession
         // Sessions recalculées : closed/validated/open + ARCHIVED (notes valides,
         // consommées par le palmarès — palmaresStatuses inclut archived — et le
         // bilan annuel). Exclues : draft (brouillons) / cancelled.
         database.DB.Where("status IN ?", []string{"closed", "validated", "open", "archived"}).
                 Find(&sessions)
-        log.Println("[backfill] démarrage : ", len(sessions), " sessions à recalculer")
+        log.Println("[backfill] convergence : ", len(sessions), " session(s) à recalculer")
         for _, s := range sessions {
                 if err := recomputeSessionResults(s.ID); err != nil {
                         log.Printf("[backfill] erreur session %s : %v", s.ID, err)
