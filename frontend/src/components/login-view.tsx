@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { GraduationCap, Loader2, Lock, User as UserIcon, KeyRound, UserPlus, TimerReset } from "lucide-react";
+import { GraduationCap, Loader2, Lock, User as UserIcon, KeyRound, UserPlus, TimerReset, DoorOpen } from "lucide-react";
 import { toast } from "sonner";
 
 import { useAuthStore } from "@/lib/auth-store";
@@ -44,6 +44,12 @@ export function LoginView() {
   // expirée » + bouton « Se reconnecter » (demande utilisateur).
   const sessionExpired = useAuthStore((s) => s.sessionExpired);
   const [submitting, setSubmitting] = useState(false);
+  // Demande utilisateur : « en plus du bouton se reconnecter ajouter un bouton
+  // QUITTER ». quitting = vrai quand l'écran d'adieu est affiché (la fermeture
+  // d'onglet demandée a été refusée par le navigateur — onglet ouvert
+  // manuellement : window.close() ne fonctionne que sur les fenêtres ouvertes
+  // par script).
+  const [quitting, setQuitting] = useState(false);
   // Task 26 — ajout de l'onglet « Parent » : code ET mot de passe = numéro
   // de téléphone. Tout le reste est grisé pour le parent sauf le Portail
   // Parent (dashboard-shell + page.tsx).
@@ -118,6 +124,22 @@ export function LoginView() {
       form.setFocus("identifier");
     }
   }, [sessionExpired, form]);
+
+  // Bouton « Quitter » (après déconnexion automatique) : tente de fermer
+  // l'onglet ; si le navigateur l'interdit, affiche l'écran d'adieu — la
+  // session est déjà purgée, rien de sensible ne reste à l'écran.
+  function handleQuit() {
+    try {
+      window.close();
+    } catch {
+      // Fermeture refusée → l'écran d'adieu s'affichera.
+    }
+    window.setTimeout(() => {
+      if (!window.closed) {
+        setQuitting(true);
+      }
+    }, 300);
+  }
 
   async function onSubmit(values: LoginValues) {
     setSubmitting(true);
@@ -245,6 +267,32 @@ export function LoginView() {
             </CardHeader>
 
             <CardContent className="relative pb-5">
+            {/* Bouton « QUITTER » (demande utilisateur) : après une déconnexion
+                automatique, l'utilisateur choisit — se reconnecter OU quitter.
+                Si le navigateur refuse la fermeture de l'onglet, un écran d'adieu
+                s'affiche à la place (aucune donnée sensible reste visible). */}
+            {quitting ? (
+              <div className="py-6 text-center space-y-4" role="status">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+                  <DoorOpen className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold">Merci d&apos;avoir utilisé SYGREN</p>
+                  <p className="text-xs text-muted-foreground">
+                    Vous pouvez fermer cet onglet pour quitter la plateforme.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setQuitting(false)}
+                >
+                  Revenir à la connexion
+                </Button>
+              </div>
+            ) : (
+            <>
             {/* Déconnexion automatique (20 min d'inactivité) — bannière « Session
                 expirée » : explique POURQUOI l'utilisateur est revenu à l'écran de
                 connexion et l'invite à se reconnecter (demande utilisateur). */}
@@ -372,6 +420,22 @@ export function LoginView() {
                     "Se connecter"
                   )}
                 </Button>
+
+                {/* Demande utilisateur : « en plus du bouton se reconnecter ajouter
+                    un bouton quitter » — présent UNIQUEMENT après une déconnexion
+                    automatique (sessionExpired), pas sur l'écran de connexion normal. */}
+                {sessionExpired && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full h-10"
+                    onClick={handleQuit}
+                    disabled={submitting}
+                  >
+                    <DoorOpen className="w-4 h-4 mr-2" />
+                    Quitter
+                  </Button>
+                )}
               </form>
             </Form>
 
@@ -400,6 +464,9 @@ export function LoginView() {
                 Mot de passe oublié ?
               </button>
             </div>
+
+            </>
+            )}
 
             {/* === Task 26 — Modal auto-inscription === */}
             <RegisterAccessDialog
