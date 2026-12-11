@@ -9,6 +9,7 @@ import { toast } from "sonner";
 
 import { useAuthStore } from "@/lib/auth-store";
 import { authApi } from "@/lib/api";
+import { clearLastSession, readLastSession } from "@/lib/last-session";
 import { RegisterAccessDialog } from "@/components/register-access-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -117,10 +118,25 @@ export function LoginView() {
     defaultValues: { identifier: "", password: "" },
   });
 
-  // Session expirée : le curseur est déjà posé dans le champ identifiant —
-  // l'utilisateur n'a plus qu'à saisir ses identifiants pour se reconnecter.
+  // Session expirée (20 min d'inactivité) : DEMANDE UTILISATEUR — « pour se
+  // reconnecter de nouveau on doit saisir le mot de passe » : l'identifiant
+  // de la dernière session (mémorisé à chaque connexion réussie) est
+  // PRÉ-REMPLI et le curseur est posé dans le champ MOT DE PASSE — la
+  // reconnexion ne demande plus que le mot de passe (validé côté serveur
+  // par l'API de connexion, aucun contournement). Sans mémoire (première
+  // visite, ou mémoire effacée par « Quitter ») : comportement inchangé,
+  // focus sur l'identifiant. L'identifiant reste MODIFIABLE (un autre
+  // utilisateur peut se connecter à la place).
   useEffect(() => {
-    if (sessionExpired) {
+    if (!sessionExpired) return;
+    const last = readLastSession();
+    if (last) {
+      if (!form.getValues("identifier")) {
+        form.setValue("identifier", last.identifier);
+      }
+      setLoginRole(last.tab);
+      form.setFocus("password");
+    } else {
       form.setFocus("identifier");
     }
   }, [sessionExpired, form]);
@@ -129,6 +145,10 @@ export function LoginView() {
   // l'onglet ; si le navigateur l'interdit, affiche l'écran d'adieu — la
   // session est déjà purgée, rien de sensible ne reste à l'écran.
   function handleQuit() {
+    // Quitter = fin définitive sur ce poste : la mémoire de reconnexion
+    // (identifiant pré-rempli) est effacée — l'utilisateur suivant repart
+    // d'un écran de connexion totalement vierge.
+    clearLastSession();
     try {
       window.close();
     } catch {
@@ -306,7 +326,7 @@ export function LoginView() {
                   <p className="font-semibold">Session expirée</p>
                   <p>
                     Votre session a été fermée après 20 minutes d&apos;inactivité.
-                    Veuillez vous reconnecter pour continuer.
+                    Saisissez votre mot de passe pour vous reconnecter.
                   </p>
                 </div>
               </div>

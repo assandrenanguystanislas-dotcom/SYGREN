@@ -16,6 +16,7 @@ import { persist } from "zustand/middleware";
 import type { User } from "./types";
 import { authApi } from "./api";
 import { markNowActive } from "./activity";
+import { roleToLoginTab, writeLastSession } from "./last-session";
 
 interface AuthState {
   token: string | null;
@@ -68,6 +69,13 @@ export const useAuthStore = create<AuthState>()(
           // un ancien timestamp d'avant la déconnexion fermerait la session
           // fraîchement ouverte) + la bannière « session expirée » disparaît.
           markNowActive();
+          // Mémoire de reconnexion (demande utilisateur : « après les 20 min
+          // d'inactivité, pour se reconnecter, on doit saisir le mot de
+          // passe ») : l'identifiant de la session ouverte est mémorisé —
+          // l'écran « Session expirée » le pré-remplira et la reconnexion ne
+          // demandera PLUS QUE LE MOT DE PASSE (validé côté serveur). JAMAIS
+          // de mot de passe mémorisé ici ; « Quitter » efface la mémoire.
+          writeLastSession(identifier, roleToLoginTab(user.role));
           set({ token, user, loading: false, mustChangePassword: must_change_password, sessionExpired: false });
           // Fetch modules en arrière-plan (non bloquant)
           get().refreshModules().catch(() => {});
