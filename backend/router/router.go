@@ -4,6 +4,7 @@ import (
         "net/http"
 
         "github.com/go-chi/chi/v5"
+        chimw "github.com/go-chi/chi/v5/middleware"
 
         "sygren-api/config"
         "sygren-api/handlers"
@@ -45,6 +46,12 @@ func New(cfg *config.Config) http.Handler {
 
         // Global middleware
         r.Use(middleware.CORSMiddleware)
+        // P0 audit bande passante — compression gzip de TOUTES les réponses API.
+        // La bande passante sortante de Render est plafonnée (5 Go/mois inclus,
+        // puis 0,15 $/Go) : le JSON compressé (÷5 à ÷7,4 mesuré sur les données
+        // réelles) divise d'autant le trafic facturé. Les navigateurs envoient
+        // toujours Accept-Encoding: gzip ; chi ajoute Vary: Accept-Encoding.
+        r.Use(chimw.Compress(5))
 
         // Fichiers du stockage local (DEV UNIQUEMENT) — service public : même
         // modèle d'accès « qui a l'URL lit le fichier » que les URLs présignées

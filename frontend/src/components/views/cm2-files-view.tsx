@@ -50,6 +50,7 @@ import {
   Loader2,
   MapPin,
   Printer,
+  RefreshCw,
   School,
   Users,
 } from "lucide-react";
@@ -109,7 +110,7 @@ export function Cm2FilesView() {
 
   // Rounds de composition détectés dans le module Évaluations — les
   // comptes « noté(s) » suivent les saisies des écoles en continu.
-  const { data: roundsData, isLoading: roundsLoading } = useQuery({
+  const { data: roundsData, isLoading: roundsLoading, refetch: refetchRounds } = useQuery({
     queryKey: ["cm2", "rounds"],
     queryFn: () => cm2Api.listRounds(),
     refetchInterval: 60_000,
@@ -133,11 +134,19 @@ export function Cm2FilesView() {
     data: file,
     isLoading: fileLoading,
     error: fileError,
+    refetch: refetchFile,
+    isFetching: fileFetching,
   } = useQuery({
     queryKey: ["cm2", "file", year, number],
     queryFn: () => cm2Api.getFile(year!, number!),
     enabled: year !== undefined && number !== undefined,
-    refetchInterval: 120_000, // notes générées en direct depuis les évaluations
+    // P2 audit bande passante : le fichier complet pèse ~0,76 Mo en JSON non
+    // compressé — le recharger toutes les 120 s consommait jusqu'à 3,6 Go/mois
+    // sur le quota Render (5 Go) quand la vue restait ouverte. Rafraîchissement
+    // automatique espacé à 10 min + bouton « Rafraîchir » ; les comptes
+    // « noté(s) » du sélecteur suivent toujours les saisies (60 s, payload
+    // minuscule).
+    refetchInterval: 600_000,
   });
 
   const subjects = file?.subjects ?? [];
@@ -293,6 +302,23 @@ export function Cm2FilesView() {
                 </SelectContent>
               </Select>
             </div>
+
+            {/* P2 audit bande passante : rafraîchissement MANUEL des compositions
+                et du fichier — le rechargement automatique du fichier complet
+                passe de 120 s à 10 min (quota de bande passante Render). */}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={fileFetching}
+              onClick={() => {
+                refetchRounds();
+                refetchFile();
+              }}
+              title="Recharger les compositions et les notes (les notes suivent les saisies des écoles)"
+            >
+              <RefreshCw className={cn("w-4 h-4 mr-1.5", fileFetching && "animate-spin")} />
+              Rafraîchir
+            </Button>
 
             {/* PDF / Word imprimables (admin + Admin IEP — la route
                 applique la politique complète : Word = Super Admin) */}
