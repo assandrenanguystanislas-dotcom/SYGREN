@@ -46,6 +46,7 @@ export interface ParsedStudent {
 
 interface ImportResult {
   created: number;
+  merged: { row: number; matricule?: string; reason: string }[];
   skipped: { row: number; matricule?: string; reason: string }[];
   failed: { row: number; matricule?: string; reason: string }[];
   total: number;
@@ -497,7 +498,10 @@ export function ImportStudentsDialog({ open, onOpenChange, schoolId, onImported,
               <p className="text-xs text-gray-500 mt-1">
                 Les lignes en erreur (genre invalide, classe introuvable) seront signalées
                 par le backend dans <code>failed[]</code>. Les matricules déjà en base seront
-                dans <code>skipped[]</code>.
+                dans <code>skipped[]</code>. Les doublons sans matricule sont absorbés :
+                le matricule officiel est posé sur l&apos;élève déjà inscrit (même classe,
+                même nom, même sexe) qui garde toutes ses notes, sa scolarité et sa
+                décision du conseil — comptés dans <code>merged[]</code>.
               </p>
             </div>
           )}
@@ -629,10 +633,14 @@ export function ImportStudentsDialog({ open, onOpenChange, schoolId, onImported,
                 <CheckCircle2 className="w-5 h-5" />
                 Import terminé
               </div>
-              <div className="grid grid-cols-4 gap-2 text-sm">
+              <div className="grid grid-cols-5 gap-2 text-sm">
                 <div className="text-center">
                   <div className="text-2xl font-bold text-emerald-700">{result.created}</div>
                   <div className="text-xs text-gray-600">Créés</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-2xl font-bold text-indigo-700">{result.merged?.length ?? 0}</div>
+                  <div className="text-xs text-gray-600">Fusionnés</div>
                 </div>
                 <div className="text-center">
                   <div className="text-2xl font-bold text-amber-600">{result.skipped?.length ?? 0}</div>
@@ -647,6 +655,20 @@ export function ImportStudentsDialog({ open, onOpenChange, schoolId, onImported,
                   <div className="text-xs text-gray-600">Total</div>
                 </div>
               </div>
+              {(result.merged?.length ?? 0) > 0 && (
+                <details className="text-xs">
+                  <summary className="cursor-pointer text-indigo-700 font-medium">
+                    {result.merged.length} fusionné(s) — cliquer pour détails
+                  </summary>
+                  <ul className="mt-1 space-y-0.5 max-h-32 overflow-y-auto">
+                    {result.merged?.slice(0, 50).map((m, i) => (
+                      <li key={i} className="text-indigo-700">
+                        Ligne {m.row} {m.matricule ? `(${m.matricule})` : ""} : {m.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {(result.failed?.length ?? 0) > 0 && (
                 <details className="text-xs">
                   <summary className="cursor-pointer text-red-600 font-medium">

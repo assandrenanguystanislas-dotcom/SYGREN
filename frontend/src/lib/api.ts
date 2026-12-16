@@ -644,7 +644,9 @@ export const studentsApi = {
     }),
   // Import Excel bulk : le frontend parse le .xls/.xlsx (SheetJS) et envoie
   // un tableau d'élèves (class_name = "CP2", pas un UUID — le backend fait
-  // le lookup par nom dans l'école). Réponse : {created, skipped, failed, total}.
+  // le lookup par nom dans l'école). Réponse : {created, merged, skipped,
+  // failed, total} — merged = doublons sans matricule absorbés par l'élève
+  // déjà inscrit (matricule posé en place, notes conservées — Task 91).
   // Champs d'état civil facultatifs : vide/absent = NULL en base.
   bulkCreate: (data: {
     school_id: string; // requis pour admin ; ignoré pour director (force ctxSchoolID)
@@ -668,6 +670,7 @@ export const studentsApi = {
   }) =>
     apiFetch<{
       created: number;
+      merged: { row: number; matricule?: string; reason: string }[];
       skipped: { row: number; matricule?: string; reason: string }[];
       failed: { row: number; matricule?: string; reason: string }[];
       total: number;

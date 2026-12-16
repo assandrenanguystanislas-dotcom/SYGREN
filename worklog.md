@@ -5498,3 +5498,30 @@ Les effectifs/redoublants du document « ÉTAT NOMINATIF DU PERSONNEL » vivent 
 - **Vérification end-to-end production** : login enseignant Doumbia Arouna (0777218793) → GET /api/classes renvoie EXACTEMENT sa classe CM2 (EPI INSTITUT ANSAR SUNNA, 139 élèves, teacher_id = son id) ; ADOU GRACE (SAPH TOUPAH V2) → CM1, 72 élèves. Les élèves « iront directement chez le maître » : RBAC teacherClassCondition (teacher_id prioritaire, repli cours conservé).
 - Aucune modification de code (données seulement) — le frontend Task 88 et le backend existants couvrent la suite : toute inscription avec maître choisi (ré)affirme `classes.teacher_id` via PUT /api/classes/{id}.
 - Travail effectué via scripts `inspect_teacher_link_90.py`, `inspect_match_base_90.py`, `repartite_teachers_90_dryrun.py`, `analyze_remaining_90.py`, `simulate_after_90.py`, `apply_teachers_90.py` (dry-run avant exécution, jamais l'inverse).
+
+## Task 91 — 2026-12-17 — Import élèves : les doublons sans matricule s'effacent au profit de l'homonyme matriculé qui GARDE ses notes (+ réconciliation des 15 doublons existants)
+
+### Demande
+« lors de l'importation du fichier eleves, les doublons sans matricules s'effacent pour laisser place a ceux ayant le matricule. ils gardent les memes notes »
+
+### Cause racine
+BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule : tout élève sans matricule était créé sans vérifier les homonymes → réimporter un fichier officiel avec matricules doublait tous les élèves déjà saisis sans matricule.
+
+### Backend (students.go) — deux passes + adoption en place
+- Préchargement des élèves des classes de l'école (sans matricule = candidats, tous = garde-fou) + normNameKey (majuscules, accents rabattus É→E, séparateurs/apostrophes retirés — « N'GUESSAN » ≙ « NGUESSAN », doubles espaces) ;
+- PASSE 1 — lignes AVEC matricule d'abord (elles « gagnent ») : contrôles existants (matricule en base/fichier, genre, classe, naissance) puis ADOPTION : homonyme sans matricule de la même classe et du même sexe → matricule officiel posé SUR l'élève existant EN PLACE (ID inchangé → notes, student_session_results, scolarité, décision conseil conservés) + état civil manquant complété depuis le fichier + noms alignés sur l'orthographe officielle ; sinon création ;
+- PASSE 2 — lignes SANS matricule : ignorées (« s'effacent ») si un homonyme du même nom/sexe existe dans la classe (avec OU sans matricule, en base OU créé/absorbé dans ce fichier) — plus de troisième copie ; sinon création ;
+- réponse enrichie : merged[] (détail des fusions) à côté de created/skipped/failed ; genre différent = pas de fusion (identités ambiguës préservées).
+
+### Frontend
+- import-students-dialog : carte « Fusionnés » (indigo, compteur + détails ligne à ligne) dans le bilan d'import (grille 5 colonnes), explication de la règle dans le texte de preview ; api.ts : type bulkCreate élargi (merged[]).
+
+### Réconciliation des doublons EXISTANTS (merge_doublons_91.py, dry-run puis --execute)
+- 12 groupes mixtes (même école+classe+nom normalisé+sexe, 1 matriculé + 1..3 sans) → **15 élèves sans matricule absorbés puis supprimés** (7948 → 7933 élèves) ;
+- transferts : 4 notes (0 conflit session+matière — AWA COULIBALY 4+4=8), ssr des doublons supprimés quand la session existe déjà chez le matriculé (recalculés par le backfill au boot — BackfillStudentSessionResults tourne à CHAQUE démarrage), scolarité_cours/totale et décision_conseil complétées sur les matriculés (paiements 1/5, 1/6, 1/2, 1/3 préservés) ;
+- 0 groupe mixte restant, 0 note perdue/créée ; 86 groupes homonymes « tous sans matricule » NON touchés (hors périmètre — véritables homonymes possibles, décision école requise) ;
+- observation hors périmètre : 1257 notes orphelines (student_id sans élève — suppressions manuelles historiques : DeleteStudent ne purge pas les notes) — invisibles dans l'app, nettoyage possible sur demande.
+
+### Vérifications
+- go build/vet/test OK ; tsc + next build 0 erreur ;
+- scripts : inspect_doublons_91.py, detail_doublons_91.py, merge_doublons_91.py (dry-run AVANT exécution).

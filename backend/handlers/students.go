@@ -273,6 +273,42 @@ func normalizeMatricule(s string) *string {
         return &trimmed
 }
 
+// accentFold — rabat les lettres accentuées courantes (français / noms
+// ivoiriens) sur leur base, pour que « EUGENE » ≙ « EUGÈNE » dans la clé de
+// comparaison des homonymes (Task 91).
+var accentFold = map[rune]rune{
+        'À': 'A', 'Á': 'A', 'Â': 'A', 'Ã': 'A', 'Ä': 'A', 'Å': 'A',
+        'È': 'E', 'É': 'E', 'Ê': 'E', 'Ë': 'E',
+        'Ì': 'I', 'Í': 'I', 'Î': 'I', 'Ï': 'I',
+        'Ò': 'O', 'Ó': 'O', 'Ô': 'O', 'Õ': 'O', 'Ö': 'O',
+        'Ù': 'U', 'Ú': 'U', 'Û': 'U', 'Ü': 'U',
+        'Ç': 'C', 'Ñ': 'N', 'Ÿ': 'Y', 'Ý': 'Y',
+}
+
+// normNameKey — clé de comparaison des noms d'élèves (Task 91) : majuscules,
+// accents rabattus, séparateurs retirés (espaces, tabulations, tirets,
+// points, virgules, apostrophes droites et typographiques). Tolère les
+// variations de saisie (« N'GUESSAN » ≙ « NGUESSAN », doubles espaces,
+// accents manquants). La clé n'est utilisée qu'à l'intérieur d'une MÊME
+// classe et du MÊME sexe (6a/6b) — jamais globalement — pour ne pas fusionner
+// deux élèves distincts.
+func normNameKey(s string) string {
+        up := strings.ToUpper(strings.TrimSpace(s))
+        var b strings.Builder
+        for _, r := range up {
+                switch r {
+                case ' ', '\t', '-', '.', ',', '\'', '’', '‘', '`', '´':
+                        continue
+                }
+                if base, ok := accentFold[r]; ok {
+                        b.WriteRune(base)
+                } else {
+                        b.WriteRune(r)
+                }
+        }
+        return b.String()
+}
+
 // validateBirthYear vérifie que l'année de naissance est plausible :
 // entre 1900 et l'année courante. Retourne une erreur lisible sinon
 // (le handler la renvoie telle quelle au frontend en 400).
@@ -813,9 +849,13 @@ type BulkImportRequest struct {
         Students []BulkStudentInput `json:"students"`
 }
 
-// BulkImportResult — réponse : created/skipped/failed avec détails.
+// BulkImportResult — réponse : created/merged/skipped/failed avec détails.
+// Merged (Task 91) : lignes absorbées par un homonyme déjà inscrit sans
+// matricule — le matricule officiel est posé SUR l'élève existant (ID
+// inchangé → notes, résultats, scolarité et décisions conservés).
 type BulkImportResult struct {
         Created int                `json:"created"`
+        Merged  []BulkImportDetail `json:"merged"`
         Skipped []BulkImportDetail `json:"skipped"`
         Failed  []BulkImportDetail `json:"failed"`
         Total   int                `json:"total"`
@@ -902,14 +942,67 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
         // renvoie [] et non null — sinon le frontend .length crash (null.length).
         result := BulkImportResult{
                 Total:   len(req.Students),
+                Merged:  []BulkImportDetail{},
                 Skipped: []BulkImportDetail{},
                 Failed:  []BulkImportDetail{},
         }
         // Map des matricules déjà vus dans CE fichier (pour skip intra-fichier).
         seenInFile := make(map[string]bool)
 
+        // === Détection d'homonymes (Task 91 — « les doublons sans matricule
+        // s'effacent pour laisser place à ceux ayant le matricule, qui gardent
+        // leurs notes ») ===
+        // Préchargement de TOUS les élèves des classes de l'école :
+        //  - sans matricule → candidats à l'ADOPTION (le matricule du fichier
+        //    est posé sur l'élève existant, en place — ID inchangé donc notes,
+        //    résultats, scolarité, décision conseil conservés) ;
+        //  - tous → garde-fou : une ligne sans matricule homonyme d'un élève
+        //    déjà inscrit est ignorée (pas de 3e copie).
+        classIDs := make([]string, 0, len(classes))
+        for _, c := range classes {
+                classIDs = append(classIDs, c.ID)
+        }
+        var schoolStudents []models.Student
+        if len(classIDs) > 0 {
+                database.DB.Where("class_id IN ?", classIDs).
+                        Order("created_at ASC").Find(&schoolStudents)
+        }
+        noMatByCG := make(map[string][]models.Student) // candidats à l'adoption
+        anyByCG := make(map[string][]models.Student)   // garde-fou homonymes
+        for _, s := range schoolStudents {
+                k := s.ClassID + "|" + s.Gender
+                anyByCG[k] = append(anyByCG[k], s)
+                if s.Matricule == nil || strings.TrimSpace(*s.Matricule) == "" {
+                        noMatByCG[k] = append(noMatByCG[k], s)
+                }
+        }
+        adoptedIDs := make(map[string]bool) // élèves déjà absorbés dans cet import
+        nameKeys := make(map[string]bool)   // clés nom créées/adoptées dans cet import
+
+        // Deux passes : 1) lignes AVEC matricule d'abord (elles « gagnent » —
+        // création OU adoption d'un homonyme sans matricule), 2) lignes SANS
+        // matricule (créées seulement si aucun homonyme n'existe — sinon
+        // ignorées devant l'élève matriculé). La numérotation d'origine du
+        // fichier est conservée dans le reporting.
+        type rowIn struct {
+                row int
+                in  BulkStudentInput
+        }
+        ordered := make([]rowIn, 0, len(req.Students))
         for i, in := range req.Students {
-                row := i + 1 // 1-based pour le reporting
+                if normalizeMatricule(ptrToStr(in.Matricule)) != nil {
+                        ordered = append(ordered, rowIn{row: i + 1, in: in})
+                }
+        }
+        for i, in := range req.Students {
+                if normalizeMatricule(ptrToStr(in.Matricule)) == nil {
+                        ordered = append(ordered, rowIn{row: i + 1, in: in})
+                }
+        }
+
+        for _, ri := range ordered {
+                row := ri.row // 1-based d'origine (hors en-tête)
+                in := ri.in
 
                 // 1) Normaliser + valider le genre.
                 gender := normalizeGenderBulk(in.Gender)
@@ -1017,7 +1110,109 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                         birthYearPtr = &v
                 }
 
-                // 6) Insérer (état civil facultatif : trim, vide → NULL).
+                // 6) Fusion / garde-fou homonymes (Task 91) puis insertion.
+                cgKey := classID + "|" + gender
+                fullName := normNameKey(firstName + " " + lastName)
+                nameKey := cgKey + "|" + fullName
+
+                if matricule != nil {
+                        // 6a) ADOPTION : un homonyme SANS matricule existe déjà
+                        // dans cette classe (même sexe, même nom normalisé) →
+                        // le matricule officiel du fichier est posé SUR l'élève
+                        // existant, EN PLACE (ID inchangé → ses notes, ses
+                        // résultats de session, sa scolarité et sa décision du
+                        // conseil sont conservés) ; l'état civil manquant est
+                        // complété depuis le fichier. Le doublon « s'efface »
+                        // sans suppression ni transfert de notes.
+                        var adopted *models.Student
+                        for idx := range noMatByCG[cgKey] {
+                                cand := &noMatByCG[cgKey][idx]
+                                if adoptedIDs[cand.ID] {
+                                        continue // déjà absorbé par une ligne précédente
+                                }
+                                if normNameKey(cand.FirstName+" "+cand.LastName) == fullName {
+                                        candCopy := *cand
+                                        adopted = &candCopy // plus ancien d'abord (created_at ASC au préchargement)
+                                        break
+                                }
+                        }
+                        if adopted != nil {
+                                updates := map[string]interface{}{
+                                        "matricule":  *matricule,
+                                        "first_name": firstName,
+                                        "last_name":  lastName,
+                                }
+                                if v := optStrPtr(in.Nationality); adopted.Nationality == nil && v != nil {
+                                        updates["nationality"] = *v
+                                }
+                                if v := optStrPtr(in.BirthPlace); adopted.BirthPlace == nil && v != nil {
+                                        updates["birth_place"] = *v
+                                }
+                                if v := optStrPtr(in.FatherName); adopted.FatherName == nil && v != nil {
+                                        updates["father_name"] = *v
+                                }
+                                if v := optStrPtr(in.MotherName); adopted.MotherName == nil && v != nil {
+                                        updates["mother_name"] = *v
+                                }
+                                if v := optStrPtr(in.ActeNumber); adopted.ActeNumber == nil && v != nil {
+                                        updates["acte_number"] = *v
+                                }
+                                if v := optStrPtr(in.ActeDate); adopted.ActeDate == nil && v != nil {
+                                        updates["acte_date"] = *v
+                                }
+                                if v := optStrPtr(in.ActePlace); adopted.ActePlace == nil && v != nil {
+                                        updates["acte_place"] = *v
+                                }
+                                if adopted.BirthDay == nil && birthDayPtr != nil {
+                                        updates["birth_day"] = *birthDayPtr
+                                }
+                                if adopted.BirthMonth == nil && birthMonthPtr != nil {
+                                        updates["birth_month"] = *birthMonthPtr
+                                }
+                                if adopted.BirthYear == nil && birthYearPtr != nil {
+                                        updates["birth_year"] = *birthYearPtr
+                                }
+                                if err := tx.Model(&models.Student{}).
+                                        Where("id = ?", adopted.ID).
+                                        Updates(updates).Error; err != nil {
+                                        result.Failed = append(result.Failed, BulkImportDetail{
+                                                Row: row, Matricule: *matricule,
+                                                Reason: "erreur fusion homonyme : " + err.Error(),
+                                        })
+                                        continue
+                                }
+                                adoptedIDs[adopted.ID] = true
+                                nameKeys[nameKey] = true
+                                result.Merged = append(result.Merged, BulkImportDetail{
+                                        Row: row, Matricule: *matricule,
+                                        Reason: fmt.Sprintf("fusion : homonyme déjà inscrit sans matricule dans %s — matricule posé sur l'élève existant, notes et dossier conservés", in.ClassName),
+                                })
+                                continue
+                        }
+                } else {
+                        // 6b) Ligne SANS matricule : « s'efface » si un homonyme
+                        // existe déjà dans la classe (élève avec matricule OU
+                        // sans, déjà en base OU créé/absorbé plus haut dans ce
+                        // fichier) — pas de troisième copie.
+                        dup := nameKeys[nameKey]
+                        if !dup {
+                                for idx := range anyByCG[cgKey] {
+                                        if normNameKey(anyByCG[cgKey][idx].FirstName+" "+anyByCG[cgKey][idx].LastName) == fullName {
+                                                dup = true
+                                                break
+                                        }
+                                }
+                        }
+                        if dup {
+                                result.Skipped = append(result.Skipped, BulkImportDetail{
+                                        Row: row,
+                                        Reason: "doublon sans matricule : un homonyme du même nom et du même sexe existe déjà dans cette classe — ligne ignorée (l'élève déjà inscrit fait foi, ses notes sont conservées)",
+                                })
+                                continue
+                        }
+                }
+
+                // 7) Insérer (état civil facultatif : trim, vide → NULL).
                 st := models.Student{
                         Matricule:   matricule,
                         ClassID:     classID,
@@ -1043,6 +1238,7 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                         continue
                 }
                 result.Created++
+                nameKeys[nameKey] = true // bloque les lignes sans matricule homonymes de ce fichier
         }
 
         if err := tx.Commit().Error; err != nil {
