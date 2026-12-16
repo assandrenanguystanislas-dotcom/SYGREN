@@ -5525,3 +5525,26 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 ### Vérifications
 - go build/vet/test OK ; tsc + next build 0 erreur ;
 - scripts : inspect_doublons_91.py, detail_doublons_91.py, merge_doublons_91.py (dry-run AVANT exécution).
+
+## Task 91-bis — 2026-12-17 — Pépinière : les 40 doublons nés pendant le build Render réconciliés (l'ancien garde son ID, son matricule officiel et ses notes)
+
+### Demande
+« j'ai importé des eleves de l'ecole "pepiniere" je remarque que les eleves doublons sans matricules sont toujours presente »
+
+### Cause racine — course entre push et build
+- Le correctif Task 91 (commit 91e11b6) a été poussé à 22:33:55 UTC ; Render a lancé le rebuild à 22:33:58 ;
+- l'import de EPP DABOU PEPINIERE a été soumis à 22:34:05 — **10 secondes après le push**, donc l'ANCIEN code (sans fusion) tournait encore : 40 lignes CM2 matriculées ont créé un doublon à côté de l'homonyme sans matricule déjà inscrit (oct/nov) ;
+- le nouveau code est devenu LIVE à la fin du build (dep-dchh3lnlk1mc73eorfg0) : les imports SUIVANTS fusionnent correctement — seuls ces 40 doublons créés pendant le build subsistaient.
+
+### Réconciliation (reconcile_pepiniere_91b.py, dry-run puis --apply, transaction unique)
+- détection identique au backend (classe+sexe+normNameKey) : 40 paires, toutes EPP DABOU PEPINIERE CM2, 0 cas atypique ;
+- miroir de l'ADOPTION du code : l'ancien (créé en oct/nov) SURVIT avec son ID inchangé → 160 grades et 120 ssr restent liés ; il reçoit le matricule officiel + les noms du fichier + l'état civil manquant ; le doublon importé (0 grade) est supprimé avec ses 120 ssr (cache recalculé au boot depuis les grades) ;
+- ordre corrigé après 1er ROLLBACK : le doublon est supprimé AVANT de poser le matricule (contrainte unique idx_students_matricule que le doublon porte encore) ;
+- backup intégral AVANT exécution : scripts/backup_91b_pepiniere.json (221 Ko — élèves, notes et ssr des 80 élèves concernés) ;
+- « garde tous les éléments, l'identifiant » : l'ancien conserve son UUID, ses notes, scolarités et décisions — rien n'est recréé, aucun transfert d'ID.
+
+### Vérifications post
+- 7945 élèves au total (7985−40) ; EPP DABOU PEPINIERE 384 (424−40) ; **0 groupe mixte restant** dans TOUTE la base ;
+- 40/40 anciens portent le matricule officiel, 40/40 noms alignés sur le fichier, 40/40 grades intacts, 40/40 doublons supprimés, 0 matricule en double dans CM2 (52 matriculés) ;
+- aucun changement de code (données seulement) — aucun redéploiement nécessaire : le backend LIVE (91e11b6) fusionne déjà les imports suivants ;
+- scripts : audit_mixtes_91b.py (audit global), reconcile_pepiniere_91b.py, verify_91b.py.
