@@ -5452,3 +5452,24 @@ Les effectifs/redoublants du document « ÉTAT NOMINATIF DU PERSONNEL » vivent 
 - gofmt (sessions.go, teachers.go — normalisation indentation), go vet + go build + go test : OK (handlers ok).
 - tsc --noEmit : 0 erreur ; next build : 0 erreur.
 - Aucune modification de schéma Neon (aucune migration) ; keep-alive non touché.
+
+## Task 89 — 2026-12-16 — Purge demandée « sessions d'octobre et novembre qui n'ont pas reçu de notes » : RIEN À SUPPRIMER (0 session concernée)
+
+**Demande utilisateur** : « effacer toutes les sessions de octobre et novembre qui n'ont pas reçu de notes ».
+
+### Méthode (aucune suppression effectuée)
+- Scripts `scripts/purge_oct_nov_analyse.py` (lecture seule) et `scripts/purge_oct_nov_run.py` (transactionnelle, miroir du hard-delete applicatif CancelSession : grades → exemptions → student_session_results → session + pda_remediations → pda_results → pda_exams) préparés mais **le run n'a PAS été exécuté** : l'ensemble des candidates est VIDE.
+- Chaîne de dépendances vérifiée par introspection : tables avec `session_id` = grades, report_cards, session_exemptions, student_session_results, pda_exams (+ 2 tables de backup) ; aucune FK SQL réelle (intégrité applicative GORM) ; le hard-delete applicatif ne touche pas report_cards non plus — et les sessions candidates auraient de toute façon 0 bulletin (générés depuis les notes).
+
+### Résultat de l'analyse (Neon, production)
+- Sessions 2026 par mois : sept. 1 · **oct. 4** · **nov. 13** · déc. 117.
+- **17 sessions mois IN (10,11) : 17 avec notes, 0 sans notes** → critère « qui n'ont pas reçu de notes » = ensemble vide :
+  - 15 « closed » (composition N°1/N°2 — Dabou Pépinière 1 843 + 1 773 notes, Pépinière 2 1 843 + 1 606, Badia 1 740, Badia 2 668, Cosrou 649 + 718, Ousrou 697 + 228 + 773, Toupah 320, Toupah Saph 386, AKLOMIAMBLA 80, Dabou Leboutou 5) : notes **toutes en brouillon** (is_draft=true) — saisies commencées mais non validées ;
+  - 1 « archived » avec notes DÉFINITIVES : EPV Les enfants d'abraham, composition N°1 (4 notes) ;
+  - 1 « archived » **orpheline** (school_id sans école existante — école supprimée) : 175 notes définitives + 30 bulletins, open_at 19/08→19/09 (mois en base = 11) — conservée (a des notes ; anomalie de données signalée à l'utilisateur).
+- Contrôle croisé : 0 session avec open_at en oct/nov 2026 hors champ month IN (10,11) → le critère du champ `month` couvre tout.
+
+### Conclusion transmise à l'utilisateur
+- La demande « sessions oct/nov SANS notes » ne concerne aucune session : tout a reçu au moins une note (le plus souvent en brouillon). **Aucune donnée supprimée.**
+- Option ouverte (non exécutée, demande explicite requise) : purger les sessions oct/nov dont les notes sont UNIQUEMENT des brouillons (15 sessions, ~11 500 notes de brouillon) — destructif, non fait sans confirmation.
+- Déploiement Task 88 vérifié avant cette analyse : Render dep-dch4hpon74is73b0fsdg LIVE + /api/health 200 ; Vercel marqueurs (« maître de la classe », « Session déjà existante », « Vérification des sessions existantes », « sans maître ») présents dans les chunks de production.
