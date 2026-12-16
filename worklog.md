@@ -5473,3 +5473,28 @@ Les effectifs/redoublants du document « ÉTAT NOMINATIF DU PERSONNEL » vivent 
 - La demande « sessions oct/nov SANS notes » ne concerne aucune session : tout a reçu au moins une note (le plus souvent en brouillon). **Aucune donnée supprimée.**
 - Option ouverte (non exécutée, demande explicite requise) : purger les sessions oct/nov dont les notes sont UNIQUEMENT des brouillons (15 sessions, ~11 500 notes de brouillon) — destructif, non fait sans confirmation.
 - Déploiement Task 88 vérifié avant cette analyse : Render dep-dch4hpon74is73b0fsdg LIVE + /api/health 200 ; Vercel marqueurs (« maître de la classe », « Session déjà existante », « Vérification des sessions existantes », « sans maître ») présents dans les chunks de production.
+
+## Task 90 — 2026-12-17 — Répartition des maîtres : 445 classes rattachées à leur titulaire (dossier « cours tenu »), élèves visibles immédiatement par leur maître
+
+### Demande
+« j'ai demandé à ce que chaque enseignant soit rattaché à ses élèves lors de la saisie mais je remarque qu'il y a des classes qui sont sans maîtres. faites bien la répartition »
+
+### Diagnostic (données réelles Neon)
+- La liste déroulante « Enseignant (maître de la classe) » du formulaire d'inscription (Task 88) écrit `classes.teacher_id` à l'enregistrement — mais les 754 classes créées AVANT cette fonctionnalité restaient quasi toutes orphelines : **770 classes actives sans `teacher_id` sur 777** (7 affectées manuellement).
+- La vraie affectation vit dans le dossier du personnel : `users.cours` (cours tenu) — nomenclature strictement alignée sur les noms de classes (CP1/CP2/CE1/CE2/CM1/CM2/PS/MS/GS), **0 doublon (école, nom)**.
+- Vivier : 455 enseignants + 120 directeurs actifs dont 537 avec cours renseigné (directeur titulaire = autorisé, cf. Task 88 et cahier des charges §3).
+
+### Répartition exécutée (transaction unique, rollback sur anomalie)
+- Règle : classe active sans `teacher_id` ↔ staff actif de la MÊME école dont le cours tenu (normalisé) = nom de la classe ; priorité `role=teacher`, départage alphabétique déterministe (20 conflits) ; **1 maître = 1 classe** ; les maîtres déjà affectés explicitement (les 7) sont consommés en priorité et exclus du vivier.
+- **445 UPDATE `classes.teacher_id` COMMIT** (381 enseignants + 71 directeurs = 452 classes pourvues au total).
+- Garde-fous vérifiés avant commit : 0 affectation cross-école, 0 maître multi-classes, rôle valide, staff actif non supprimé.
+- Cas DIDJA (directrice EPP COSROU LEKR) : explicitement maître de CM2, son dossier dit CM1 → CM1 reste sans maître (l'affectation explicite prime, elle n'aura pas deux classes).
+
+### État final
+- **452 classes actives avec maître** / 325 sans maître possible — motif (aucun candidat inventable, données seulement) :
+  - 7 écoles **sans aucun staff** (EPV HEVEA 651 élèves, EPP CÔTIERE PALMERAIE, EPV NOUROUL OUDA, PRESCOLAIRE VIEIL OUSROU, EC GALLILEE, EPI MIFTAHUL, EPP MOPOYEM 2) → le directeur doit créer les dossiers du personnel avec le champ COURS ;
+  - écoles sous-dotées (ex. EC LA GRACE : 1 staff CM1 pour 6 classes/197 élèves) ;
+  - classes primaires auto-créées vides (0 élève) des écoles PRESCOLAIRE + maternelles PS/MS/GS sans titulaire GS/MS/PS.
+- **Vérification end-to-end production** : login enseignant Doumbia Arouna (0777218793) → GET /api/classes renvoie EXACTEMENT sa classe CM2 (EPI INSTITUT ANSAR SUNNA, 139 élèves, teacher_id = son id) ; ADOU GRACE (SAPH TOUPAH V2) → CM1, 72 élèves. Les élèves « iront directement chez le maître » : RBAC teacherClassCondition (teacher_id prioritaire, repli cours conservé).
+- Aucune modification de code (données seulement) — le frontend Task 88 et le backend existants couvrent la suite : toute inscription avec maître choisi (ré)affirme `classes.teacher_id` via PUT /api/classes/{id}.
+- Travail effectué via scripts `inspect_teacher_link_90.py`, `inspect_match_base_90.py`, `repartite_teachers_90_dryrun.py`, `analyze_remaining_90.py`, `simulate_after_90.py`, `apply_teachers_90.py` (dry-run avant exécution, jamais l'inverse).
