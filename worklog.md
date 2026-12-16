@@ -5548,3 +5548,35 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 - 40/40 anciens portent le matricule officiel, 40/40 noms alignés sur le fichier, 40/40 grades intacts, 40/40 doublons supprimés, 0 matricule en double dans CM2 (52 matriculés) ;
 - aucun changement de code (données seulement) — aucun redéploiement nécessaire : le backend LIVE (91e11b6) fusionne déjà les imports suivants ;
 - scripts : audit_mixtes_91b.py (audit global), reconcile_pepiniere_91b.py, verify_91b.py.
+
+## Task 91-ter — 2026-12-17 — Anti-doublon CASSE/FORMAT : matricules normalisés (majuscules, sans espaces/tirets) + absorption de TOUS les doublons sans matricule à l'import
+
+### Demande
+« il faut faire attention tenir compte des ecritures en minuscules ou vice versa là aussi il y a des doublons »
+
+### Diagnostic (audit_casse_91ter.py)
+- **normalizeMatricule ne faisait que TrimSpace** : un matricule saisi « 27725171m » (minuscules) ou « 30032145 R » (avec espace) échappait au contrôle « déjà en base » ET à l'index unique (B-tree case-sensitive) → doublons de casse possibles ;
+- audit des 2 549 matricules : **155 à normaliser** (18 minuscules « 27053360n », 137 avec espace/tiret/point interne « 27128819 C », « 29158779-v » — surtout OUSROU SAPH 1/2, NOUVEL OUSROU 1, DABOU YACE 3, TOUPAH 1, EC LA GRACE, EC SAINT-ESPRIT) ; **1 vraie collision masquée** : « 30032145R » (EPP BOUGBO 2 CE1, 0 notes) vs « 30032145 R » (EPP DABOU PEPINIERE CE1, 12 notes, scolarité 1/3) — nom quasi identique (SHELLA/STELLA) mais DEUX écoles : probable transfert d'élève mal fermé → décision école requise, non normalisé automatiquement ;
+- homonymes (classe+sexe+nom rabattu) : 0 mixte, 97 groupes tous-sans-matricule (dont « Jean Martin Emmanuel KOFFI » ×8, « Mariam Kone » ×4 — doubles saisies manuelles), 3 paires tous-matriculés avec matricules différents (PRINCE JEAN CHRIST BIHOUN ×2 même classe COSROU LEKR ; MARIE PRECIEUSE TCHIMOU ×2 même classe MOPOYEM IRHO 1 ; NAFISSATOU OUEDRAOGO CP1 « 3184/R12 » vs CM2 « 27725151Q » à PEPINIERE) et 2 mixtes INTER-CLASSES (ABDOULDRAMANE KONE CE2 matriculé 0 note vs CM1 sans matricule 8 notes à BADIA 1 ; Yaya KONE CP1 25 notes sans matricule vs CM1 12 notes matriculé à PEPINIERE 2) — cas métier à arbitrer, jamais fusionnés automatiquement (classe différente = identité incertaine).
+
+### Code (students.go + students_normalize_test.go, commit d95f24a, deploy Render LIVE)
+1. **normalizeMatricule** : majuscules + retrait de tout séparateur non alphanumérique (espace, tiret, point, underscore, slash) — « 27725171m » ≙ « 27725171M » pour le contrôle « déjà en base » ET pour l'index unique ; CreateStudent/UpdateStudent/BulkCreateStudents profitent tous du même normalizeMatricule ;
+2. **normNameKey** : retrait aussi des slashes et underscores (« KONE/AMAN » ≙ « KONE AMAN ») ;
+3. **ABSORPTION MULTIPLE (6a-bis)** : quand une ligne matriculée adopte son homonyme sans matricule, TOUS les autres doublons sans matricule du même nom dans la classe sont absorbés — grades, pda_results (contrainte unique exam_id+student_id gérée) et report_cards réassignés à l'adopté (aucune note perdue), student_session_results supprimés (cache recalculé au boot), doublons supprimés, entrée merged[] par absorption — le prochain import matriculé de BOUGBO 2 nettoiera automatiquement les 8 copies KOFFI ;
+4. tests unitaires : normalizeMatricule (casse, blancs, espace/tiret/slash/underscore internes, NULL), normNameKey (casse/accents/séparateurs, SHELLA ≠ STELLA préservé) ; go build/vet/test OK.
+
+### Données (normalize_matricules_91ter.py, dry-run puis --apply, backup JSON)
+- 155 matricules normalisés (majuscules + séparateurs retirés), 1 exclu (collision 30032145 — décision école) ; post : 0 collision matricule (casse rabattue) dans toute la base ;
+- backup : scripts/backup_matricules_91ter.json (155 changements avant/après).
+
+### Cas restants à arbitrer par l'école/IEP (aucune action automatique)
+1. « 30032145 R » : même matricule, deux écoles (BOUGBO 2 sans notes / PEPINIERE 12 notes) → confirmer le transfert puis supprimer l'inscription BOUGBO 2 ;
+2. 2 homonymes inter-classes (KONE CE2/CM1 BADIA, KONE CP1/CM1 PEPINIERE 2) → quelle classe est la vraie ;
+3. 3 paires tous-matriculés même nom (BIHOUN, TCHIMOU, NAFISSATOU OUEDRAOGO) → vrais homonymes ou doublons avec matricule erroné ;
+4. 97 groupes homonymes sans matricule → SERONT absorbés automatiquement par le prochain import du fichier matriculé (absorption multiple) — aucune purge manuelle nécessaire.
+
+### Vérifications
+- go build/vet/test OK (1 nouveau fichier de tests, tous PASS) ;
+- Render : dep-dchhq7p42hec73eo39ng LIVE sur d95f24a ; backend /api/health 200 ; frontend 200 ;
+- scripts : audit_casse_91ter.py, normalize_matricules_91ter.py.
+
