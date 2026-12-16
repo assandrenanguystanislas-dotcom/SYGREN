@@ -6,6 +6,7 @@ import (
         "net/http"
         "strings"
         "time"
+        "unicode"
 
         "sygren-api/database"
         "sygren-api/middleware"
@@ -263,14 +264,26 @@ type CreateStudentRequest struct {
 }
 
 // normalizeMatricule retourne nil si la string est vide (→ NULL en base),
-// sinon un pointeur vers la valeur trimée. Plusieurs NULL peuvent coexister
-// dans un unique index PostgreSQL.
+// sinon un pointeur vers la valeur NORMALISÉE (Task 91-ter — casse/format) :
+// majuscules (un matricule saisi « 27725171m » doit être reconnu égal à
+// « 27725171M » par l'index unique et par le contrôle « déjà en base » —
+// sinon un doublon de casse se glisse sous l'index) et retrait de tout
+// séparateur non alphanumérique (espaces « 30032145 R », tirets « 29158779-v »,
+// points, underscores, slashes) — le format Ministère est continu :
+// chiffres + lettre. Plusieurs NULL peuvent coexister dans un unique index.
 func normalizeMatricule(s string) *string {
-        trimmed := strings.TrimSpace(s)
-        if trimmed == "" {
+        up := strings.ToUpper(strings.TrimSpace(s))
+        var b strings.Builder
+        for _, r := range up {
+                if unicode.IsLetter(r) || unicode.IsDigit(r) {
+                        b.WriteRune(r)
+                }
+        }
+        clean := strings.TrimSpace(b.String())
+        if clean == "" {
                 return nil
         }
-        return &trimmed
+        return &clean
 }
 
 // accentFold — rabat les lettres accentuées courantes (français / noms
@@ -287,17 +300,18 @@ var accentFold = map[rune]rune{
 
 // normNameKey — clé de comparaison des noms d'élèves (Task 91) : majuscules,
 // accents rabattus, séparateurs retirés (espaces, tabulations, tirets,
-// points, virgules, apostrophes droites et typographiques). Tolère les
-// variations de saisie (« N'GUESSAN » ≙ « NGUESSAN », doubles espaces,
-// accents manquants). La clé n'est utilisée qu'à l'intérieur d'une MÊME
-// classe et du MÊME sexe (6a/6b) — jamais globalement — pour ne pas fusionner
-// deux élèves distincts.
+// points, virgules, apostrophes droites et typographiques, slashes,
+// underscores — Task 91-ter). Tolère les variations de saisie
+// (« N'GUESSAN » ≙ « NGUESSAN », doubles espaces, accents manquants).
+// La clé n'est utilisée qu'à l'intérieur d'une MÊME classe et du MÊME
+// sexe (6a/6b) — jamais globalement — pour ne pas fusionner deux élèves
+// distincts.
 func normNameKey(s string) string {
         up := strings.ToUpper(strings.TrimSpace(s))
         var b strings.Builder
         for _, r := range up {
                 switch r {
-                case ' ', '\t', '-', '.', ',', '\'', '’', '‘', '`', '´':
+                case ' ', '\t', '-', '.', ',', '\'', '’', '‘', '`', '´', '/', '_':
                         continue
                 }
                 if base, ok := accentFold[r]; ok {
@@ -1187,6 +1201,83 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                                         Row: row, Matricule: *matricule,
                                         Reason: fmt.Sprintf("fusion : homonyme déjà inscrit sans matricule dans %s — matricule posé sur l'élève existant, notes et dossier conservés", in.ClassName),
                                 })
+
+                                // 6a-bis) ABSORPTION DES AUTRES DOUBLONS (Task 91-ter
+                                // — casse/format) : d'autres homonymes sans matricule
+                                // du MÊME nom peuvent traîner dans la même classe
+                                // (saisies manuelles répétées, imports successifs
+                                // avant le correctif — ex. 8 copies d'un même élève).
+                                // Chacun « s'efface » au profit de l'élève adopté :
+                                // ses notes (grades), résultats PDA et bulletins sont
+                                // RÉASSIGNÉS à l'adopté (aucune note perdue), ses
+                                // moyennes de session (cache recalculable au boot
+                                // depuis les grades) sont supprimées, puis la ligne
+                                // est supprimée. Une entrée merged[] par absorption.
+                                for idx := range noMatByCG[cgKey] {
+                                        dup := &noMatByCG[cgKey][idx]
+                                        if adoptedIDs[dup.ID] || dup.ID == adopted.ID {
+                                                continue
+                                        }
+                                        if normNameKey(dup.FirstName+" "+dup.LastName) != fullName {
+                                                continue
+                                        }
+                                        // pda_results : contrainte unique (exam_id, student_id)
+                                        // — les doublons déjà présents chez l'adopté sont
+                                        // supprimés, les autres réassignés.
+                                        if err := tx.Exec(
+                                                "DELETE FROM pda_results p USING pda_results q WHERE p.student_id = ? AND q.student_id = ? AND p.exam_id = q.exam_id",
+                                                adopted.ID, dup.ID).Error; err != nil {
+                                                result.Failed = append(result.Failed, BulkImportDetail{
+                                                        Row: row, Matricule: *matricule,
+                                                        Reason: "erreur absorption doublon (pda) : " + err.Error(),
+                                                })
+                                                continue
+                                        }
+                                        if err := tx.Exec("UPDATE pda_results SET student_id = ? WHERE student_id = ?",
+                                                adopted.ID, dup.ID).Error; err != nil {
+                                                result.Failed = append(result.Failed, BulkImportDetail{
+                                                        Row: row, Matricule: *matricule,
+                                                        Reason: "erreur absorption doublon (pda) : " + err.Error(),
+                                                })
+                                                continue
+                                        }
+                                        if err := tx.Exec("UPDATE grades SET student_id = ? WHERE student_id = ?",
+                                                adopted.ID, dup.ID).Error; err != nil {
+                                                result.Failed = append(result.Failed, BulkImportDetail{
+                                                        Row: row, Matricule: *matricule,
+                                                        Reason: "erreur absorption doublon (grades) : " + err.Error(),
+                                                })
+                                                continue
+                                        }
+                                        if err := tx.Exec("UPDATE report_cards SET student_id = ? WHERE student_id = ?",
+                                                adopted.ID, dup.ID).Error; err != nil {
+                                                result.Failed = append(result.Failed, BulkImportDetail{
+                                                        Row: row, Matricule: *matricule,
+                                                        Reason: "erreur absorption doublon (bulletins) : " + err.Error(),
+                                                })
+                                                continue
+                                        }
+                                        if err := tx.Exec("DELETE FROM student_session_results WHERE student_id = ?",
+                                                dup.ID).Error; err != nil {
+                                                result.Failed = append(result.Failed, BulkImportDetail{
+                                                        Row: row, Matricule: *matricule,
+                                                        Reason: "erreur absorption doublon (moyennes) : " + err.Error(),
+                                                })
+                                                continue
+                                        }
+                                        if err := tx.Delete(&models.Student{}, "id = ?", dup.ID).Error; err != nil {
+                                                result.Failed = append(result.Failed, BulkImportDetail{
+                                                        Row: row, Matricule: *matricule,
+                                                        Reason: "erreur absorption doublon : " + err.Error(),
+                                                })
+                                                continue
+                                        }
+                                        adoptedIDs[dup.ID] = true
+                                        result.Merged = append(result.Merged, BulkImportDetail{
+                                                Row: row, Matricule: *matricule,
+                                                Reason: fmt.Sprintf("doublon sans matricule absorbé : un homonyme supplémentaire (%s %s) existait dans %s — ses notes ont été rattachées à l'élève matriculé", dup.FirstName, dup.LastName, in.ClassName),
+                                        })
+                                }
                                 continue
                         }
                 } else {
