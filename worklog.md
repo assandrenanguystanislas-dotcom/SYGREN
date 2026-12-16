@@ -5407,3 +5407,18 @@ Les effectifs/redoublants du document « ÉTAT NOMINATIF DU PERSONNEL » vivent 
 - `scripts/test_cm2_word_template.js` 18/18 PASS : paysage, WordSection1, bandeaux ×2, thead.rep ×2, entêtes exactes, largeurs 13 colonnes, échappements (&, <, >), IEP 000045, année scolaire, C1 arrondi 16.65 (pas de valeur brute), libiep/iep sur chaque ligne, Total/C1 vides pour non noté ; .doc de test converti par LibreOffice → rendu conforme.
 - **Production (agent-browser, token admin réel)** : page `/cm2-file-doc?year=2026&number=1&secteur=<BADIA>` rendue — 8 écoles / 8 tables / 316 lignes, entête 13 colonnes exacte, boutons PDF/Word/Excel/Fermer ; ligne notée vérifiée : AKA Henriette Delphine Aliké — EPP DABOU BADIA 1 — E001121 — DABOU 1 — 000045 — 19/40/2/24 — Total 85 — C1 10.00 (= 85/8,5) ; **Word téléchargé** (FICHIER-CM2-BADIA-S1-2026.doc, 600 Ko) → LibreOffice : multi-pages, bandeau+entête répétés par école ; **PDF d'impression headless** → A4 paysage, toolbar masquée, 3 titres, entête 13 colonnes répétée à chaque page (p.1 et p.4 vérifiées), lignes insécables.
 - Déploiement : Render health 200 (backend inchangé) ; Vercel route `/cm2-file-doc` 200, marqueurs bundles OK (FICHIER SECTEUR, DABOU 1, 000045, Format : A4 paysage, notes issues du module…), bouton « Imprimer / PDF / Word » présent dans la vue Résultats.
+
+## Task 87 — 2026-12-16 — Diagnostic : « je n'arrive pas à créer la session de "les enfants d'abraham" »
+
+**Demande utilisateur** : échec de création de la session d'évaluation pour l'école « les enfants d'abraham ».
+
+### Diagnostic (aucun bug — la session existe déjà)
+- **École saine** : EPV LES ENFANTS D'ABRAHAM (code E0ABRAH, créée le 12/10/2026, privée) — 9 classes (CP1 30, CP2 21, CE1 28, CE2 20, CM1 24, CM2 28 élèves + PS/MS/GS vides), 151 élèves actifs, directrice METCHRO PENTECÖTE + 6 enseignants, tous connectables (téléphone + mot de passe, email null = normal).
+- **Sessions présentes en base** : Composition N°1 (créée 12/10, close 08/12, ARCHIVED) et **Composition N°2 (créée 14/12 12:06, OPEN du 14/12 12:05 au 21/12 12:05)** — month/year cohérents (12/2026).
+- **Reproduction en production (non destructive, login admin)** :
+  1. `GET /api/sessions?school_id=…&view=active` → HTTP 200, count=1 : la comp N°2 s'affiche bien dans la vue par défaut de l'interface (ouverte, 151 élèves).
+  2. `POST /api/sessions` mêmes paramètres N°2 → **HTTP 409 « une session Composition N°2 existe déjà pour cette école/année »** : le refus exact que voit l'utilisateur quand il retente — comportement VOULU (unicité 1 session par école/année/type/numéro, handlers/sessions.go).
+  3. `POST /api/sessions` sans open_at → HTTP 400 message explicite : endpoint vivant et validant.
+- **Pistes écartées** : sélecteur d'écoles charge les 123 écoles sans limite (schoolsApi.list + EntityCombobox) ; BulkCreateSessions ignore (skip) les écoles déjà pourvues ; aucun filtre mois dans la liste ; aucune incohérence month vs open_at sur les 18 comp N°2 de décembre ; comptes de l'école tous connectables.
+- **Conclusion** : rien à corriger. La « création impossible » = recréation d'une session déjà existante (409). Pour une NOUVELLE composition, choisir le numéro suivant (N°3). Données et code conformes.
+- Aucune modification code/data — diagnostic pur.
