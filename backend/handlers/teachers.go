@@ -82,6 +82,19 @@ func ListTeachers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Filtre explicite par école (demande utilisateur — formulaire d'in-
+	// scription des élèves : « liste déroulante où les noms des enseignants
+	// des écoles concernées sont inscrits »). L'admin (toutes les écoles)
+	// et l'inspecteur (le périmètre de SON IEP reste appliqué via le JOIN
+	// schools déjà présent : une école hors IEP renvoie vide) peuvent le
+	// passer ; les autres rôles gardent leur isolation existante (paramètre
+	// ignoré — director : son école, teacher : sa propre fiche).
+	if v := r.URL.Query().Get("school_id"); v != "" {
+		if role == models.RoleAdmin || role == models.RoleInspector {
+			query = query.Where("users.school_id = ?", v)
+		}
+	}
+
 	var teachers []models.User
 	if err := query.Order("full_name ASC").Find(&teachers).Error; err != nil {
 		middleware.JSONError(w, "erreur récupération adjoint(e)s au directeur", http.StatusInternalServerError)

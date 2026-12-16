@@ -5422,3 +5422,33 @@ Les effectifs/redoublants du document « ÉTAT NOMINATIF DU PERSONNEL » vivent 
 - **Pistes écartées** : sélecteur d'écoles charge les 123 écoles sans limite (schoolsApi.list + EntityCombobox) ; BulkCreateSessions ignore (skip) les écoles déjà pourvues ; aucun filtre mois dans la liste ; aucune incohérence month vs open_at sur les 18 comp N°2 de décembre ; comptes de l'école tous connectables.
 - **Conclusion** : rien à corriger. La « création impossible » = recréation d'une session déjà existante (409). Pour une NOUVELLE composition, choisir le numéro suivant (N°3). Données et code conformes.
 - Aucune modification code/data — diagnostic pur.
+
+## Task 88 — 2026-12-16 — Liste déroulante des enseignants dans le module Élèves + avertissement anti-doublon dans le formulaire de sessions
+
+**Demande utilisateur** (2 volets) :
+1. « créer une liste déroulante dans le module Élève où les noms des enseignants des écoles concernés sont inscrits, de sorte à sélectionner l'enseignant ET la classe ; dès lors les élèves inscrits iront directement chez le maître concerné » ;
+2. (volet reporté, validé auparavant) « améliorer l'interface pour que le formulaire détecte à l'avance qu'une session existe déjà et affiche un avertissement clair avant l'envoi » (cf. Task 87 : le 409 « session existe déjà » était découvert à postériori).
+
+### Volet 1 — Enseignant (maître) dans le formulaire « Inscrire un élève »
+- **Backend `handlers/teachers.go` (ListTeachers)** : nouveau paramètre `?school_id=` — honoré UNIQUEMENT pour admin/inspector (admin : filtre direct `users.school_id` ; inspector : le JOIN schools sur SON IEP reste appliqué, une école hors IEP renvoie vide) ; director/teacher gardent leur isolation par rôle (paramètre ignoré).
+- **Frontend `lib/api.ts`** : `teachersApi.list({ includeDirectors?, schoolId? })`.
+- **Frontend `students-view.tsx`** :
+  - liste déroulante « Enseignant (maître de la classe) » dans le formulaire d'INSCRIPTION (création uniquement ; admin = personnel de l'école sélectionnée, directeur = son école, tenant du cours exclus — sa classe est fixée par le backend) ; alimentée par `teachersApi.list({ includeDirectors: true })` = adjoints + directeur (le directeur peut tenir une classe — cahier des charges §3 Module 1, même source que l'affectation du module Classes) ;
+  - À L'ENREGISTREMENT : si un maître est choisi et diffère de celui de la classe, `PUT /api/classes/{id} {teacher_id}` est exécuté AVANT la création de l'élève (garde-fou même école côté backend) — échec d'affectation = inscription annulée (pas d'élève sans son maître) ; l'élève inscrit apparaît donc immédiatement dans le module du maître concerné (RBAC `classes.teacher_id`, cf. teacherClassCondition) ;
+  - indicateur dynamique sous le champ Classe : maître actuel de la classe choisie, « sera affecté(e) comme maître… », « est déjà le maître… » (vert) ou avertissement de remplacement (ambre) ;
+  - saisie assistée Excel : le maître choisi reste sélectionné pour les lignes suivantes.
+- **Frontend `class-combobox.tsx`** : chaque ligne de classe affiche désormais « école · maître » (ou « sans maître ») et le nom du maître est cherchable dans la saisie — repérage immédiat de la classe du maître choisi.
+- Aucune modification de schéma (classes.teacher_id existait déjà) → rien à synchroniser sur Neon.
+
+### Volet 2 — Avertissement anti-doublon dans « Programmer une session »
+- **Backend `handlers/sessions.go` (ListSessions)** : nouvelle vue `view=all` — AUCUN filtre de statut (draft+open+closed+validated+archived+cancelled), miroir EXACT du contrôle d'unicité de CreateSession/BulkCreateSessions dont le Count n'a aucun filtre de statut (vérifié lignes 496-501).
+- **Frontend `sessions-view.tsx`** : pendant que le dialog de création est ouvert, une requête `sessionsApi.list({ year, view:"all" [, school_id] })` (une seule par année/école, dédoublonnée par react-query) détecte les sessions (type, numéro) déjà existantes :
+  - scope=« Une école » : bandeau ambre BLOQUANT — type/numéro, nom de l'école, mois, statut, période d'ouverture, et « choisissez un autre numéro (ex. N°{n+1}) » ; bouton « Ouvrir la session » désactivé AVANT l'envoi ;
+  - scope=« Toutes les écoles » : bandeau informatif — N écoles déjà pourvues seront ignorées (comportement voulu du bulk) ;
+  - indicateur « Vérification des sessions existantes… » pendant le chargement.
+- Le cas « les enfants d'abraham » (Task 87) est désormais signalé DANS le formulaire : recréer la Composition N°2 affiche l'avertissement avec la session existante et propose le N°3.
+
+### Vérifications
+- gofmt (sessions.go, teachers.go — normalisation indentation), go vet + go build + go test : OK (handlers ok).
+- tsc --noEmit : 0 erreur ; next build : 0 erreur.
+- Aucune modification de schéma Neon (aucune migration) ; keep-alive non touché.

@@ -17,9 +17,16 @@ import {
   FileText,
   FileSpreadsheet,
   ArrowLeftRight,
+  CheckCircle2,
+  AlertTriangle,
 } from "lucide-react";
 
-import { studentsApi, classesApi, schoolsApi } from "@/lib/api";
+import {
+  studentsApi,
+  classesApi,
+  schoolsApi,
+  teachersApi,
+} from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
 import { useCrudMutation } from "@/lib/use-crud-mutation";
 import type {
@@ -82,6 +89,12 @@ import {
 
 interface FormData {
   class_id: string;
+  // Demande utilisateur : « liste déroulante où les noms des enseignants des
+  // écoles concernés sont inscrits, de sorte à sélectionner l'enseignant et
+  // la classe » — le maître choisi est affecté à la CLASSE à l'enregistrement
+  // (PUT /api/classes, propriété de la classe — pas du payload élève) ; les
+  // élèves inscrits apparaissent alors directement dans son module (RBAC).
+  teacher_id: string; // "" = aucun / ne pas changer
   first_name: string;
   last_name: string;
   gender: "M" | "F";
@@ -105,6 +118,7 @@ interface FormData {
 
 const EMPTY: FormData = {
   class_id: "",
+  teacher_id: "",
   first_name: "",
   last_name: "",
   gender: "M",
@@ -171,6 +185,7 @@ function formFromParsed(p: ParsedStudent, classes: ClassWithDetails[]): FormData
   );
   return {
     class_id: cls?.id ?? "",
+    teacher_id: "", // le maître n'est pas dans le fichier importé — choisi dans la liste déroulante
     first_name: p.first_name,
     last_name: p.last_name,
     gender: convertGender(p.gender_raw) || "M",
@@ -198,6 +213,7 @@ type StudentPayload = Omit<
   | "birth_year"
   | "birth_day"
   | "birth_month"
+  | "teacher_id" // affectation du maître → PUT /api/classes/{id}, pas le payload élève
   | "scolarite_cours"
   | "scolarite_totale"
   | "decision_conseil"
@@ -326,6 +342,29 @@ export function StudentsView() {
     enabled: isTeacher || (isDirector && !!user?.school_id) || ((isAdmin || isConseiller) && hasSchoolSelected),
   });
 
+  // === Liste déroulante des enseignants (demande utilisateur) ===
+  // « créer une liste déroulante dans le module Élève où les noms des
+  // enseignants des écoles concernés sont inscrits, de sorte à sélectionner
+  // l'enseignant et la classe ; dès lors les élèves inscrits iront
+  // directement chez le maître concerné ». Le tenant du cours (teacher)
+  // n'en a pas besoin : sa classe est fixée par le backend (teacher_id).
+  // admin : personnel de l'école sélectionnée (nouveau filtre school_id du
+  // backend ListTeachers) ; directeur : son école (scope automatique).
+  // include_directors=true : le directeur peut aussi tenir une classe
+  // (cahier des charges §3 Module 1) — même source que l'affectation du
+  // module Classes.
+  const canPickTeacher = canCreate && !isTeacher;
+  const teacherScopeId = isDirector ? (user?.school_id ?? "") : schoolFilter;
+  const { data: teachersData } = useQuery({
+    queryKey: ["teachers", "students-view", teacherScopeId],
+    queryFn: () =>
+      teachersApi.list({
+        includeDirectors: true,
+        schoolId: isDirector ? undefined : teacherScopeId,
+      }),
+    enabled: canPickTeacher && (isDirector ? !!user?.school_id : hasSchoolSelected),
+  });
+
   // === Élèves : le backend filtre déjà par rôle (RBAC) ===
   // - admin : doit avoir choisi une école (sinon pas de liste — cascade stricte)
   // - director : élèves de son école (école figée)
@@ -450,6 +489,7 @@ export function StudentsView() {
   function openEdit(s: StudentWithClass) {
     setForm({
       class_id: s.class_id,
+      teacher_id: "", // la liste maître est masquée en modification (création uniquement)
       first_name: s.first_name,
       last_name: s.last_name,
       gender: s.gender as "M" | "F",
@@ -484,8 +524,27 @@ export function StudentsView() {
     const scolarite_totale = form.scolarite_totale
       ? parseInt(form.scolarite_totale, 10)
       : 0;
+    // Demande utilisateur : « les élèves inscrits iront directement chez le
+    // maître concerné » — AVANT l'inscription, le maître choisi dans la liste
+    // déroulante est affecté à la classe (PUT /api/classes — garde-fou même
+    // école côté backend). Échec → arrêt (pas d'élève sans son maître),
+    // erreur toastée.
+    if (teacherAssignNeeded && form.class_id) {
+      try {
+        await classesApi.update(form.class_id, { teacher_id: form.teacher_id });
+        queryClient.invalidateQueries({ queryKey: ["classes"] });
+      } catch (err) {
+        toast.error("Affectation du maître échouée", {
+          description: err instanceof Error ? err.message : "Erreur inattendue",
+        });
+        return;
+      }
+    }
+    // teacher_id ne fait PAS partie du payload élève (affectation du maître
+    // = propriété de la CLASSE, via PUT /api/classes/{id}).
+    const { teacher_id: _maitreChoisi, ...formSansMaitre } = form;
     const payload: StudentPayload = {
-      ...form,
+      ...formSansMaitre,
       birth_year,
       birth_day,
       birth_month,
@@ -506,7 +565,12 @@ export function StudentsView() {
         if (importQueue && queueIdx + 1 < importQueue.length) {
           const next = queueIdx + 1;
           setQueueIdx(next);
-          setForm(formFromParsed(importQueue[next], classes));
+          // Saisie assistée : le maître choisi reste sélectionné pour la
+          // ligne suivante (même école = généralement le même titulaire).
+          setForm({
+            ...formFromParsed(importQueue[next], classes),
+            teacher_id: form.teacher_id,
+          });
         } else {
           setImportQueue(null);
           setQueueIdx(0);
@@ -568,6 +632,19 @@ export function StudentsView() {
 
   const classes = classesData?.classes ?? [];
   const schools = (schoolsData?.schools ?? []) as SchoolWithStats[];
+
+  // === Maître (demande utilisateur) : enseignant + classe sélectionnés ===
+  const teachers = teachersData?.teachers ?? [];
+  const selectedClass = classes.find((c) => c.id === form.class_id) ?? null;
+  const selectedTeacher =
+    teachers.find((t) => t.id === form.teacher_id) ?? null;
+  // Vrai si l'enregistrement doit (ré)affecter le maître choisi à la classe
+  // (création uniquement — la modification ne touche pas à l'affectation).
+  const teacherAssignNeeded =
+    !editing &&
+    !!selectedTeacher &&
+    !!selectedClass &&
+    (selectedClass.teacher_id ?? "") !== form.teacher_id;
   // Cascade stricte : admin et conseiller doivent choisir une école avant de
   // voir quoi que ce soit (le conseiller ne voit que les écoles de son
   // secteur — le dropdown est alimenté par le backend scoped v6). Director
@@ -1130,6 +1207,52 @@ export function StudentsView() {
                 </p>
               </div>
             )}
+            {/* === Demande utilisateur : LISTE DÉROULANTE DES ENSEIGNANTS ===
+                « créer une liste déroulante dans le module Élève où les noms
+                des enseignants des écoles concernés sont inscrits, de sorte à
+                sélectionner l'enseignant et la classe ; dès lors les élèves
+                inscrits iront directement chez le maître concerné ».
+                Création uniquement (admin + directeur) ; le tenant du cours
+                reste dans SA classe. À l'enregistrement, le maître choisi est
+                affecté à la classe sélectionnée ci-dessous. */}
+            {canPickTeacher && !editing && (
+              <div className="space-y-1.5">
+                <Label htmlFor="student-teacher">
+                  Enseignant (maître de la classe)
+                </Label>
+                <Select
+                  value={form.teacher_id || "none"}
+                  onValueChange={(v) =>
+                    setForm({ ...form, teacher_id: v === "none" ? "" : v })
+                  }
+                >
+                  <SelectTrigger id="student-teacher">
+                    <SelectValue
+                      placeholder={
+                        hasSchoolSelected || isDirector
+                          ? "Choisir un enseignant…"
+                          : "Choisir d'abord une école"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-56">
+                    <SelectItem value="none">— Aucun —</SelectItem>
+                    {teachers.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.full_name}
+                        {t.role === "director" ? " (directeur)" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  Noms des enseignants de l&apos;école concernée (adjoints au
+                  directeur + directeur). À l&apos;enregistrement, le maître
+                  choisi est affecté à la classe sélectionnée ci-dessous —
+                  les élèves inscrits iront directement chez lui.
+                </p>
+              </div>
+            )}
             {/* Classe : la création l'affiche pour TOUS les rôles. Le tenant
                 du cours n'a qu'une classe (pré-remplie automatiquement) →
                 affichée en lecture seule ; plusieurs classes → combobox.
@@ -1166,6 +1289,35 @@ export function StudentsView() {
                       <p className="text-xs text-destructive">
                         Aucune classe disponible — créez-en une d'abord.
                       </p>
+                    )}
+                    {/* Demande : enseignant + classe sélectionnés ensemble —
+                        rappel du maître actuel de la classe choisie et de ce
+                        qui se passera à l'enregistrement (affectation ou
+                        remplacement). */}
+                    {!editing && canPickTeacher && selectedClass && (
+                      selectedTeacher ? (
+                        (selectedClass.teacher_id ?? "") ===
+                        selectedTeacher.id ? (
+                          <p className="text-[11px] text-emerald-700 flex items-start gap-1">
+                            <CheckCircle2 className="w-3 h-3 mt-0.5 shrink-0" />
+                            {selectedTeacher.full_name} est déjà le maître de
+                            la classe {selectedClass.name}.
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-amber-700 flex items-start gap-1">
+                            <AlertTriangle className="w-3 h-3 mt-0.5 shrink-0" />
+                            {selectedClass.teacher_name
+                              ? `La classe ${selectedClass.name} est actuellement tenue par ${selectedClass.teacher_name}. À l'enregistrement, ${selectedTeacher.full_name} deviendra le maître de cette classe.`
+                              : `${selectedTeacher.full_name} sera affecté(e) comme maître de la classe ${selectedClass.name} à l'enregistrement — les élèves inscrits iront directement chez lui.`}
+                          </p>
+                        )
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">
+                          {selectedClass.teacher_name
+                            ? `Maître actuel de la classe ${selectedClass.name} : ${selectedClass.teacher_name}.`
+                            : `La classe ${selectedClass.name} n'a pas encore de maître — sélectionnez un enseignant ci-dessus pour l'affecter à l'enregistrement.`}
+                        </p>
+                      )
                     )}
                   </>
                 )}

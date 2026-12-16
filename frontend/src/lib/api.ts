@@ -689,11 +689,18 @@ export const teachersApi = {
    *   ce flag dans classes-view.tsx pour alimenter le dropdown d'affec-
    *   tation. Sans ce flag, la réponse ne contient que les users avec
    *   role=teacher (utilisé par teachers-view.tsx).
+   * @param params.schoolId  filtre explicite par école (formulaire « Inscrire
+   *   un élève » : noms des enseignants de l'école concernée). Uniquement
+   *   honoré par le backend pour admin/inspector — director/teacher gardent
+   *   leur isolation par rôle (paramètre ignoré).
    */
-  list: (params?: { includeDirectors?: boolean }) => {
-    const qs = params?.includeDirectors ? "?include_directors=true" : "";
+  list: (params?: { includeDirectors?: boolean; schoolId?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.includeDirectors) qs.set("include_directors", "true");
+    if (params?.schoolId) qs.set("school_id", params.schoolId);
+    const q = qs.toString();
     return apiFetch<{ teachers: TeacherWithDetails[]; count: number }>(
-      `/api/teachers${qs}`,
+      q ? `/api/teachers?${q}` : "/api/teachers",
     );
   },
   create: (data: {
@@ -997,7 +1004,9 @@ export const sessionsApi = {
     year?: number;
     month?: number;
     school_id?: string;
-    view?: "active" | "validated" | "archived";
+    // "all" = tous statuts (miroir exact du contrôle d'unicité backend) —
+    // utilisé par le formulaire de création pour l'avertissement anti-doublon.
+    view?: "active" | "validated" | "archived" | "all";
   }) => {
     const qs = new URLSearchParams();
     if (params?.year) qs.set("year", String(params.year));

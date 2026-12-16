@@ -44,17 +44,28 @@ export function ClassCombobox({
   emptyLabel?: string;
   className?: string;
 }) {
-  const items: ComboItem[] = classes.map((c) => ({
-    value: c.id,
-    label: c.name,
-    // Recherche par école d'appartenance en bonus (nom ou code).
-    keywords: withSchoolName ? (c.school_name ?? "") : undefined,
-    right: withSchoolName ? (
-      <span className="truncate max-w-[45%] text-[10px] text-muted-foreground shrink-0">
-        {c.school_name ?? ""}
-      </span>
-    ) : undefined,
-  }));
+  // Demande utilisateur (liste déroulante enseignant du module Élèves) :
+  // le maître de la classe est visible en fin de ligne (« école · maître »)
+  // — et les classes sans enseignant sont signalées « sans maître ». Le
+  // maître est aussi cherchable (saisie de son nom → retrouve sa classe).
+  const items: ComboItem[] = classes.map((c) => {
+    const parts: string[] = [];
+    if (withSchoolName && c.school_name) parts.push(c.school_name);
+    parts.push(c.teacher_name || "sans maître");
+    const keywords = [c.school_name ?? "", c.teacher_name ?? ""]
+      .filter(Boolean)
+      .join(" ");
+    return {
+      value: c.id,
+      label: c.name,
+      keywords: keywords || undefined,
+      right: (
+        <span className="truncate max-w-[45%] text-[10px] text-muted-foreground shrink-0">
+          {parts.join(" · ")}
+        </span>
+      ),
+    };
+  });
 
   return (
     <EntityCombobox

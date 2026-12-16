@@ -114,10 +114,14 @@ func ListSessions(w http.ResponseWriter, r *http.Request) {
 		query = query.Where("evaluation_sessions.school_id = ?", v)
 	}
 
-	// Filtres de vue : view=active|validated|archived
+	// Filtres de vue : view=active|validated|archived|all
 	//   - view=active (défaut) : draft + open + closed (sessions en cours de travail)
 	//   - view=validated : validated uniquement (sessions finalisées)
 	//   - view=archived : archived uniquement (historique)
+	//   - view=all : AUCUN filtre de statut (draft+open+closed+validated+archived+cancelled) —
+	//     utilisé par le formulaire de création pour l'avertissement anti-doublon : le
+	//     contrôle d'unicité de CreateSession/BulkCreateSessions compte TOUTES les sessions
+	//     (tous statuts), l'avertissement doit donc refléter exactement ce périmètre.
 	//   - Sans view : rétrocompatibilité (draft+open+closed+validated, sans archived/cancelled)
 	view := r.URL.Query().Get("view")
 	switch view {
@@ -127,6 +131,8 @@ func ListSessions(w http.ResponseWriter, r *http.Request) {
 		query = query.Where("evaluation_sessions.status = ?", "validated")
 	case "archived":
 		query = query.Where("evaluation_sessions.status = ?", "archived")
+	case "all":
+		// aucun filtre — miroir exact du contrôle d'unicité (avertissement anti-doublon)
 	default:
 		query = query.Where("evaluation_sessions.status != ?", "archived")
 		query = query.Where("evaluation_sessions.status != ?", "cancelled")

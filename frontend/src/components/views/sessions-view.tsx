@@ -169,6 +169,31 @@ export function SessionsView() {
     enabled: canManage,
   });
 
+  // === Avertissement anti-doublon (demande utilisateur) ===
+  // « améliorer l'interface pour que le formulaire détecte à l'avance qu'une
+  // session existe déjà et affiche un avertissement clair avant l'envoi ».
+  // Le contrôle d'unicité du backend (CreateSession 409 + BulkCreateSessions
+  // skip) compte TOUTES les sessions, TOUS statuts confondus, par
+  // (école, année, type, numéro) : la vérification utilise view="all" pour
+  // être le miroir EXACT de ce refus — une session archivée ou annulée est
+  // signalée aussi. Une seule requête par (année, école) tant que le dialog
+  // est ouvert (react-query dédoublonne les changements de type/numéro).
+  const dupNumber = parseInt(form.eval_number, 10) || 0;
+  const dupSchoolId =
+    form.scope === "school"
+      ? (schoolsData?.schools.find((s) => s.code === form.school_code)?.id ?? "")
+      : "";
+  const { data: dupData, isFetching: dupChecking } = useQuery({
+    queryKey: ["sessions", "dup-check", form.year, dupSchoolId || "all"],
+    queryFn: () =>
+      sessionsApi.list({
+        year: parseInt(form.year, 10),
+        view: "all",
+        ...(dupSchoolId ? { school_id: dupSchoolId } : {}),
+      }),
+    enabled: dialogOpen && dupNumber >= 1,
+  });
+
   const createMut = useMutation({
     mutationFn: async (data: FormData) => {
       const result = await sessionsApi.bulkCreate({
@@ -385,6 +410,21 @@ export function SessionsView() {
   const sessions = data?.sessions ?? [];
   const classes = classesData?.classes ?? [];
   const schools = schoolsData?.schools ?? [];
+
+  // === Anti-doublon : sessions (type, numéro) déjà existantes ===
+  const dupSessions = (dupData?.sessions ?? []).filter(
+    (s) => s.eval_type === form.eval_type && s.eval_number === dupNumber,
+  );
+  // scope=school : une session existe déjà → le backend refusera (409)
+  // → avertissement BLOQUANT. Gardes : école réellement résolue (sinon la
+  // liste non filtrée contiendrait les sessions d'une AUTRE école).
+  const duplicateSchoolSession =
+    form.scope === "school" && dupSchoolId ? (dupSessions[0] ?? null) : null;
+  // scope=all : les écoles déjà pourvues seront simplement ignorées
+  // (comportement voulu du bulk) → avertissement informatif.
+  const duplicateSchoolsCount = new Set(
+    dupSessions.map((s) => s.school_id),
+  ).size;
 
   return (
     <div className="space-y-4">
@@ -966,6 +1006,62 @@ export function SessionsView() {
               </div>
             )}
 
+            {/* === Avertissement anti-doublon (demande utilisateur) ===
+                Détecte À L'AVANCE une session existante (même école, année,
+                type, numéro — tous statuts confondus, miroir exact du 409
+                backend) et l'affiche AVANT l'envoi. */}
+            {form.scope === "school" && duplicateSchoolSession && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs space-y-1">
+                <p className="font-semibold text-amber-800 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  Session déjà existante — l&apos;enregistrement sera refusé
+                </p>
+                <p className="text-amber-700">
+                  Une session {evalTypeLabel(duplicateSchoolSession.eval_type)}
+                  N°{duplicateSchoolSession.eval_number} existe déjà pour{" "}
+                  <span className="font-medium">
+                    {schools.find((s) => s.code === form.school_code)?.name ?? "cette école"}
+                  </span>{" "}
+                  (année {form.year}) : {monthLabel(duplicateSchoolSession.month)}{" "}
+                  {duplicateSchoolSession.year}, statut «{" "}
+                  {SESSION_STATUS_CONFIG[
+                    duplicateSchoolSession.status as keyof typeof SESSION_STATUS_CONFIG
+                  ]?.label ?? duplicateSchoolSession.status}{" "}»
+                  {duplicateSchoolSession.open_at && duplicateSchoolSession.close_at
+                    ? `, ouverte du ${new Date(duplicateSchoolSession.open_at).toLocaleDateString("fr-FR")} au ${new Date(duplicateSchoolSession.close_at).toLocaleDateString("fr-FR")}`
+                    : ""}
+                  .
+                </p>
+                <p className="text-amber-700 font-medium">
+                  Une seule session par type / numéro / école / année est
+                  autorisée — choisissez un autre numéro (ex. N°
+                  {duplicateSchoolSession.eval_number + 1}) ou modifiez la
+                  session existante avant d&apos;en créer une nouvelle.
+                </p>
+              </div>
+            )}
+            {form.scope === "all" && duplicateSchoolsCount > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-2.5 text-[11px] text-amber-700 space-y-0.5">
+                <p className="font-semibold text-amber-800 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  {duplicateSchoolsCount} école(s) ont déjà une session{" "}
+                  {evalTypeLabel(form.eval_type)} N°{dupNumber} pour
+                  l&apos;année {form.year}
+                </p>
+                <p>
+                  Ces écoles seront ignorées (aucun doublon créé) — la session
+                  sera ouverte uniquement pour les écoles qui ne l&apos;ont pas
+                  encore.
+                </p>
+              </div>
+            )}
+            {dupChecking && (
+              <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                Vérification des sessions existantes…
+              </p>
+            )}
+
             <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5 text-[11px] text-emerald-700">
               ℹ️ La session sera créée avec le statut « Saisie ouverte » (ou « Brouillon » si ouverture automatique). Les enseignants pourront saisir leurs notes.
             </div>
@@ -977,7 +1073,16 @@ export function SessionsView() {
               >
                 Annuler
               </Button>
-              <Button type="submit" disabled={form.scope === "school" && !form.school_code}>
+              <Button
+                type="submit"
+                disabled={
+                  (form.scope === "school" && !form.school_code) ||
+                  // Anti-doublon : session déjà existante pour cette
+                  // école/année/type/numéro → le backend refuserait (409)
+                  // → envoi bloqué AVANT la requête (demande utilisateur).
+                  !!duplicateSchoolSession
+                }
+              >
                 Ouvrir la session
               </Button>
             </div>
