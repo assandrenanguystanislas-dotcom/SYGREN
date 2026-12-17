@@ -5638,3 +5638,22 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 - go build + go vet 0 erreur ; tsc --noEmit 0 erreur ; next build OK.
 - Test END-TO-END sur Neon (backend local + JWT admin) : décembre 2026 → 116 écoles (1 session à école orpheline — école supprimée — correctement ignorée), inscrits 7543, présents 4561, admis 3769, taux 82,64 %, moyenne 12,92/20 ; novembre 2026 → 12 écoles, taux 71,1 %. CONCORDANCE SQL INDÉPENDANTE : présents / admis / inscrits identiques à la ligne près (vérify_global_synthese.py) ; seuil settings 10/20 confirmé.
 - Rendu document vérifié : HTML généré par la lib (Bun) → 116 lignes, section IEP DABOU 1, sous-total + TOTAL GÉNÉRAL présents ; Excel relu par exceljs (titres, en-têtes G/F/T, valeurs numériques, TOTAL 7543/12,92) ; PDF de contrôle du HTML (6 pages paysage « à l'italienne ») : en-tête institutionnel, bandeau titre, avertissement, tableau complet.
+
+## Task 94 — 2026-12-17 — Synthèse globale : DEUX TYPES (CP1 au CM1 / CM2)
+
+**Demande** : « la synthèse globale concerne d'une part l'ensemble des classes de CP1 au CM1 et d'autre part les classes de CM2. on aura donc 2 types de synthèses ».
+
+### Choix de conception
+- Même document (mêmes colonnes, même RBAC, même session retenue par école) borné au type sélectionné : le filtrage porte sur `classes.name` (grade EXACT CP1/CP2/CE1/CE2/CM1 vs CM2 — `classes.level` ne porte que le cycle CP/CE/CM et ne distinguerait pas CM1 de CM2).
+- Les écoles sans classe du groupe sélectionné (ex. maternelles, ou écoles n'ayant reçu que des élèves CM2) sortent du document du groupe : aucune ligne à 0 inscrit, le compteur d'écoles reste significatif. Paramètre `group` optionnel : `cp1-cm1` / `cm2`, absent = toutes les classes (comportement historique du handler conservé).
+- UI : sélecteur segmenté « Type » (CP1 → CM1 / CM2) dans l'en-tête de l'onglet, à côté des sélecteurs mois/année ; les cartes de stats, le tableau et les exports suivent le type choisi.
+
+### Changements
+- **Backend** (handlers/global_synthese.go) : parsing `group` (tolère la casse, 400 si inconnu) ; requête classes restreinte `AND name IN (...)` — inscrits, présents/admis et moyennes découlent du même filtre (students/ssr ne chargent que ces classes) ; saut des écoles à 0 inscrit dans le groupe ; réponse enrichie `group` + `group_label` (« CP1 AU CM1 » / « CM2 »).
+- **Frontend** : types.ts (`group`, `group_label` sur GlobalSyntheseData) ; api.ts `getGlobalSynthese(month, year, group?)` ; vue — état `group`, sélecteur segmenté (GraduationCap « Type »), queryKey inclut le type, titre de tableau et état vide mentionnent le type ; exports — `globalSyntheseTitle()` suffixe le titre du document (HTML Word/PDF + 1re ligne Excel + métadonnée Word) et `globalSyntheseFileBase()` distingue les noms de fichiers (`…cp1-au-cm1-mois-de…` / `…cm2-mois-de…`).
+
+### Vérifications
+- go build/vet 0 erreur ; tsc --noEmit 0 erreur ; next build OK ; group invalide → 400, majuscule tolérée.
+- CONCORDANCE SQL INDÉPENDANTE (verify_global_synthese_94.py, réplique exacte du handler) — déc. 2026 : CP1-CM1 = 40 écoles, 5337 inscrits, 3186 présents, 2490 admis, taux 78,15 %, moyenne 12,37/20 ; CM2 = 69 écoles, 2148 inscrits, 1378 présents, 1282 admis, taux 93,03 %, moyenne 14,19/20 ; toutes classes = 116 écoles, 7545 inscrits, 4564 présents, 3772 admis, 82,65 %, 12,92/20 (inchangé). Recoupements : 5337 + 2148 + 60 maternelle = 7545 inscrits, présents 3186 + 1378 = 4564, admis 2490 + 1282 = 3772 — chaque élève compte dans un seul type (données réelles : 43 écoles ont des élèves CP1-CM1 actifs, 74 des élèves CM2).
+- Rendu documents (Bun, fixtures backend local Neon) : HTML — titre « SYNTHÈSE GLOBALE DES COMPOSITIONS — CP1 AU CM1 » / « — CM2 », 40 / 69 lignes, sections IEP + TOTAL GÉNÉRAL ; Excel relu par exceljs — titre A1 suffixé, « TOTAL GÉNÉRAL — 40 ÉCOLE(S) » inscrits T=5337 / présents T=3186 / admis T=2490.
+- Aucune modification de schéma → rien à synchroniser sur Neon (le backfill du boot recalcule les mêmes ssr).

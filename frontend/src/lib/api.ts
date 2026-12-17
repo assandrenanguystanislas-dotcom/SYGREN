@@ -1341,12 +1341,14 @@ export const reportsApi = {
    * « Synthèse globale ») : pour UN mois, une ligne par école du
    * périmètre (effectifs, présents, admis G/F/T + taux + moyenne /20
    * normalisée), groupées par IEP avec sous-totaux et ligne TOTAL.
+   * Task 94 — deux types : group=« cp1-cm1 » (classes CP1 au CM1) ou
+   * « cm2 » (classes CM2, examen CEPE) ; omis = toutes les classes.
    * RBAC : admin = toute la DREN, inspector = son IEP, conseiller = son
    * secteur, director/teacher = leur école (vérifiés côté handler).
    */
-  getGlobalSynthese: (month: number, year: number) =>
+  getGlobalSynthese: (month: number, year: number, group?: string) =>
     apiFetch<GlobalSyntheseData>(
-      `/api/reports/global-synthese?month=${month}&year=${year}`,
+      `/api/reports/global-synthese?month=${month}&year=${year}${group ? `&group=${group}` : ""}`,
     ),
 
   /**

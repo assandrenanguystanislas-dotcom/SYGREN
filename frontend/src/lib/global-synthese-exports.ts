@@ -297,7 +297,7 @@ export function buildGlobalSyntheseBodyHtml(input: GlobalSyntheseExportInput, ar
       : "";
 
   return `${buildInstitutionHeaderHtml(input, armoiriesImg)}
-${buildTitleBoxHtml("SYNTHÈSE GLOBALE DES COMPOSITIONS", input.monthYearLabel)}
+${buildTitleBoxHtml(globalSyntheseTitle(d), input.monthYearLabel)}
 ${provisionalNote}
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse; color:#000;">
   <thead>
@@ -330,9 +330,19 @@ ${provisionalNote}
 </p>`;
 }
 
-/** Nom de fichier de base (sans extension, slugifié). */
+/** Titre du document — Task 94 : suffixé par le type de synthèse
+ *  (« CP1 AU CM1 » / « CM2 » ; sans suffixe en mode historique). */
+export function globalSyntheseTitle(d: GlobalSyntheseData): string {
+  return d.group_label
+    ? `SYNTHÈSE GLOBALE DES COMPOSITIONS — ${d.group_label}`
+    : "SYNTHÈSE GLOBALE DES COMPOSITIONS";
+}
+
+/** Nom de fichier de base (sans extension, slugifié) — Task 94 : le type
+ *  de synthèse (CP1 AU CM1 / CM2) distingue les deux documents. */
 export function globalSyntheseFileBase(input: GlobalSyntheseExportInput): string {
-  return slugFile(`synthese globale compositions ${input.monthYearLabel.toLowerCase()}`);
+  const group = input.data.group_label ? ` ${input.data.group_label.toLowerCase()}` : "";
+  return slugFile(`synthese globale compositions${group} ${input.monthYearLabel.toLowerCase()}`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -440,7 +450,9 @@ export async function exportGlobalSyntheseWord(
     ? `<img src="${b64}" width="60" height="60" alt="" style="width:60px;height:60px;object-fit:contain;">`
     : "";
   const html = buildWordShell({
-    title: "Synthèse globale des compositions",
+    title: input.data.group_label
+      ? `Synthèse globale des compositions — ${input.data.group_label.toLowerCase()}`
+      : "Synthèse globale des compositions",
     orientation: "landscape",
     marginMm: 9,
     styles: `table { border-collapse:collapse; }
@@ -500,7 +512,7 @@ export async function exportGlobalSyntheseExcel(
   // Titres fusionnés sur les 14 colonnes.
   const d = input.data;
   const titles = [
-    { text: "SYNTHÈSE GLOBALE DES COMPOSITIONS", size: 14, bold: true },
+    { text: globalSyntheseTitle(d), size: 14, bold: true },
     { text: input.monthYearLabel, size: 11, bold: true, color: "FF00734A" },
     {
       text: d.header.single_iep

@@ -1668,10 +1668,16 @@ export interface GlobalSyntheseHeader {
   iep_bp: string;
 }
 
-/** Réponse complète de GET /api/reports/global-synthese?month=&year= */
+/** Réponse complète de GET /api/reports/global-synthese?month=&year=&group= */
 export interface GlobalSyntheseData {
   month: number;
   year: number;
+  /** Type de synthèse demandé : « cp1-cm1 » / « cm2 » (chaîne vide =
+   *  mode historique toutes classes — plus utilisé par l'UI). */
+  group: string;
+  /** Libellé document du type (« CP1 AU CM1 » / « CM2 » — vide en
+   *  historique) : suffixe du titre et du nom de fichier. */
+  group_label: string;
   eval_label: string;
   /** Écoles du périmètre ayant une composition ce mois-là. */
   schools_count: number;

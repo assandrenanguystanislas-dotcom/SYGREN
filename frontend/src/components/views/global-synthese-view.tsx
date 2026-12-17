@@ -32,6 +32,7 @@ import {
   FileSpreadsheet,
   Calendar,
   CalendarX2,
+  GraduationCap,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -73,6 +74,15 @@ import { cn } from "@/lib/utils";
 // masque pour director/teacher — barrière douce doublée ici).
 const MULTI_SCHOOL_ROLES = new Set(["admin", "inspector", "conseiller"]);
 
+// Task 94 — DEUX TYPES de synthèse (« d'une part l'ensemble des classes
+// de CP1 au CM1 et d'autre part les classes de CM2 ») : le type choisi
+// borne les classes comptées (grades exacts classes.name côté handler)
+// et suffixe le titre + le nom de fichier des exports.
+const GROUPS: { key: "cp1-cm1" | "cm2"; label: string; hint: string }[] = [
+  { key: "cp1-cm1", label: "CP1 → CM1", hint: "toutes les classes hors CM2" },
+  { key: "cm2", label: "CM2", hint: "classe d'examen (CEPE)" },
+];
+
 export function GlobalSyntheseView() {
   const user = useAuthStore((s) => s.user);
   const canExport = canExportFiles(user?.role);
@@ -103,6 +113,7 @@ export function GlobalSyntheseView() {
 
   const [year, setYear] = useState<number | null>(null);
   const [month, setMonth] = useState<number | null>(null);
+  const [group, setGroup] = useState<"cp1-cm1" | "cm2">("cp1-cm1");
   const [initialized, setInitialized] = useState(false);
 
   // Auto-sélection : le couple (année, mois) le plus récent avec
@@ -120,8 +131,8 @@ export function GlobalSyntheseView() {
   }, [years, initialized]);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["global-synthese", month, year],
-    queryFn: () => reportsApi.getGlobalSynthese(month!, year!),
+    queryKey: ["global-synthese", month, year, group],
+    queryFn: () => reportsApi.getGlobalSynthese(month!, year!, group),
     enabled: allowed && month !== null && year !== null,
   });
 
@@ -263,11 +274,37 @@ export function GlobalSyntheseView() {
               <div>
                 <h2 className="font-semibold text-base">Synthèse globale des compositions</h2>
                 <p className="text-xs text-muted-foreground">
-                  Toutes les écoles de votre périmètre — composition mensuelle, groupée par inspection (IEP)
+                  Toutes les écoles de votre périmètre — deux types : CP1 → CM1 et CM2, groupées par
+                  inspection (IEP)
                 </p>
               </div>
             </div>
             <div className="flex items-end gap-2.5">
+              {/* Task 94 — sélecteur du type de synthèse (CP1 → CM1 / CM2) */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                  <GraduationCap className="w-3 h-3" /> Type
+                </label>
+                <div className="flex rounded-md border border-input overflow-hidden h-9">
+                  {GROUPS.map((g, i) => (
+                    <button
+                      key={g.key}
+                      type="button"
+                      onClick={() => setGroup(g.key)}
+                      title={`Synthèse ${g.label} — ${g.hint}`}
+                      className={cn(
+                        "px-3 text-xs font-medium transition-colors",
+                        i > 0 && "border-l border-input",
+                        group === g.key
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-background hover:bg-muted text-muted-foreground",
+                      )}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="space-y-1.5 min-w-[150px]">
                 <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
                   <Calendar className="w-3 h-3" /> Mois
@@ -342,7 +379,8 @@ export function GlobalSyntheseView() {
               Aucune composition de ce mois dans votre périmètre
             </p>
             <p className="text-xs text-muted-foreground mt-1">
-              Les sessions en brouillon ou annulées ne sont pas comptées — choisissez un autre mois.
+              Type {GROUPS.find((g) => g.key === group)?.label} — les sessions en brouillon ou annulées ne
+              sont pas comptées ; choisissez un autre mois.
             </p>
           </CardContent>
         </Card>
@@ -393,7 +431,7 @@ export function GlobalSyntheseView() {
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <CardTitle className="text-base flex items-center gap-2">
                   <Building2 className="w-4 h-4 text-primary" />
-                  Synthèse — {monthLabel(data.month)} {data.year}
+                  Synthèse {GROUPS.find((g) => g.key === group)?.label} — {monthLabel(data.month)} {data.year}
                   <span className="text-xs font-normal text-muted-foreground">
                     ({data.schools_count} école(s)
                     {data.header.single_iep ? ` — IEPP ${data.header.iep_name}` : " — toutes inspections"})

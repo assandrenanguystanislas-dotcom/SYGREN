@@ -33,11 +33,24 @@ package handlers
 // l'élève) pour comparer des valeurs homogènes entre niveaux ; le seuil
 // d'admission reste calculé PAR ÉLÈVE sur son échelle propre
 // (passThreshold_settings × échelle / 20 — 5/10 au CP, 10/20 au CE/CM).
+//
+// DEUX TYPES de synthèse (paramètre optionnel group — Task 94 : « la
+// synthèse globale concerne d'une part l'ensemble des classes de CP1 au
+// CM1 et d'autre part les classes de CM2 ») :
+//   - group=cp1-cm1 : classes de CP1 au CM1 (hors CM2)
+//   - group=cm2     : uniquement les classes de CM2 (classe d'examen CEPE)
+//   - absent        : TOUTES les classes actives (comportement historique)
+// Le filtrage porte sur classes.name (grade EXACT — CP1, CP2, CE1, CE2,
+// CM1, CM2 ; classes.level ne porte que le cycle CP/CE/CM et ne
+// distinguerait pas CM1 de CM2). Les écoles sans classe du groupe
+// sélectionné (ex. maternelles pour CM2) sont retirées du document :
+// aucune ligne à 0 inscrit, le compteur d'écoles reste significatif.
 
 import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 
 	"sygren-api/database"
 	"sygren-api/middleware"
@@ -109,12 +122,31 @@ type GlobalSyntheseHeader struct {
 	IEPBP          string `json:"iep_bp"`
 }
 
-// GetGlobalSyntheseData — GET /api/reports/global-synthese?month=&year=
+// GetGlobalSyntheseData — GET /api/reports/global-synthese?month=&year=&group=
 func GetGlobalSyntheseData(w http.ResponseWriter, r *http.Request) {
 	month, errM := strconv.Atoi(r.URL.Query().Get("month"))
 	year, errY := strconv.Atoi(r.URL.Query().Get("year"))
 	if errM != nil || errY != nil || month < 1 || month > 12 || year <= 2000 {
 		middleware.JSONError(w, "paramètres month (1-12) et year requis", http.StatusBadRequest)
+		return
+	}
+
+	// Type de synthèse (Task 94) : CP1→CM1 ou CM2 — optionnel, vide =
+	// toutes les classes (comportement historique, plus utilisé par l'UI).
+	group := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("group")))
+	groupLabel := ""         // libellé document (« CP1 AU CM1 » / « CM2 ») — vide en historique
+	var groupLevels []string // grades de classes retenus — nil = toutes les classes
+	switch group {
+	case "cp1-cm1":
+		groupLevels = []string{"CP1", "CP2", "CE1", "CE2", "CM1"}
+		groupLabel = "CP1 AU CM1"
+	case "cm2":
+		groupLevels = []string{"CM2"}
+		groupLabel = "CM2"
+	case "":
+		// historique : toutes les classes actives
+	default:
+		middleware.JSONError(w, "paramètre group invalide (cp1-cm1 ou cm2)", http.StatusBadRequest)
 		return
 	}
 
@@ -235,9 +267,14 @@ func GetGlobalSyntheseData(w http.ResponseWriter, r *http.Request) {
 			exemptionsBySession[e.SessionID] = append(exemptionsBySession[e.SessionID], e)
 		}
 
-		// Classes actives des écoles du périmètre (inscrits + exemption).
+		// Classes actives des écoles du périmètre (inscrits + exemption)
+		// restreintes au type de synthèse (grade EXACT classes.name).
 		classes := []models.Class{}
-		database.DB.Where("school_id IN ? AND active = ?", ids, true).Find(&classes)
+		cq := database.DB.Where("school_id IN ? AND active = ?", ids, true)
+		if len(groupLevels) > 0 {
+			cq = cq.Where("name IN ?", groupLevels)
+		}
+		cq.Find(&classes)
 		classMap := map[string]models.Class{}
 		for _, c := range classes {
 			classMap[c.ID] = c
@@ -357,6 +394,12 @@ func GetGlobalSyntheseData(w http.ResponseWriter, r *http.Request) {
 			if ins, ok := inscritsBySchool[sc.ID]; ok {
 				row.InscritsG, row.InscritsF, row.InscritsT = ins[0], ins[1], ins[2]
 			}
+			// Type de synthèse : l'école sans classe du groupe
+			// sélectionné (0 inscrit — ex. maternelle pour CM2) ne
+			// figure pas dans le document.
+			if groupLabel != "" && row.InscritsT == 0 {
+				continue
+			}
 			if a, ok := aggBySchool[sc.ID]; ok {
 				row.PresentsG, row.PresentsF, row.PresentsT = a.presents[0], a.presents[1], a.presents[2]
 				row.AdmisG, row.AdmisF, row.AdmisT = a.admis[0], a.admis[1], a.admis[2]
@@ -443,6 +486,8 @@ func GetGlobalSyntheseData(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
 		"month":             month,
 		"year":              year,
+		"group":             group,
+		"group_label":       groupLabel,
 		"eval_label":        "Compositions",
 		"schools_count":     len(rows),
 		"provisional_count": provisional,
