@@ -5613,3 +5613,28 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 - élèves=7805 attendu=7805 ; groupes restants = 3 (exclus volontairement, listés ci-dessus) ;
 - les moyennes de session des élèves absorbés sont recalculées automatiquement au redémarrage du service (BackfillStudentSessionResults) ;
 - scripts : audit_noms_92.py, reconcile_noms_92.py, cleanup_orphans_92.py.
+## Task 93 — Synthèse GLOBALE des compositions de toutes les écoles, chaque mois (Word / PDF / Excel)
+
+**Demande** : « AJOUTER DANS LE MODULE RESULTAT LA SYNTHÈSE GLOBALE DES COMPOSITIONS DE TOUTES LES ECOLES CHAQUE MOIS EN WORD PDF EXCEL ».
+
+### Diagnostic
+- Le module Résultats (results-view.tsx, onglets Classement / Palmarès / PDA / Suivi / Fin d'année) n'offre la SYNTHÈSE que PAR ÉCOLE (GetSyntheseData + SyntheseDocument, Task 26) : aucun document consolidé inter-écoles.
+- Les sessions sont mensuelles par école (Approche A : 1 session (école, année, eval_type, eval_number)) ; les moyennes précalculées student_session_results (recalcul à chaque saisie + backfill au boot) permettent l'agrégation sans recalcul — même source que le palmarès (Task 70).
+- Échelles par niveau : CP /10, CE et CM /20 (averageScaleForLevel) — toute comparaison inter-écoles doit NORMALISER sur /20 ; le seuil d'admission reste PAR ÉLÈVE sur son échelle propre (passThreshold settings /20 → 5/10 au CP, 10/20 au CE/CM).
+
+### Changements — Backend
+- **Nouveau handler** (handlers/global_synthese.go) : `GetGlobalSyntheseData` — GET /api/reports/global-synthese?month=&year= : pour le mois demandé, une ligne par ÉCOLE du périmètre (sessions eval_type=composition, statuts open/closed/validated/archived — draft/cancelled exclus ; plusieurs compositions le même mois → eval_number max retenu pour éviter le double comptage). Données par ligne : inscrits (élèves des classes ACTIVES), présents/admis (ssr has_average, classes non exemptées — exemptions chargées 1× par session), taux % G/F/T, moyenne /20 normalisée + Σ (pour sous-totaux pondérés). TOTAL global + en-tête institutionnel (single_iep si toutes les écoles relèvent d'une inspection : nom + région + inspecteur + BP/Tél, sinon générique DREN) + provisional_count (sessions open).
+- RBAC (même convention que palmaresScope) : admin = toute la DREN, inspector = son IEP, conseiller = son secteur, director/teacher = leur école (onglet masqué pour eux dans l'UI), parent refusé.
+- **Route** (router/router.go) : `r.Get("/api/reports/global-synthese", handlers.GetGlobalSyntheseData)` à côté de synthese-data.
+
+### Changements — Frontend
+- **types.ts** : GlobalSyntheseSchoolRow / GlobalSyntheseTotals / GlobalSyntheseHeader / GlobalSyntheseData.
+- **api.ts** : `reportsApi.getGlobalSynthese(month, year)`.
+- **Nouveau lib/global-synthese-exports.ts** (miroir de classement-exports.ts) : groupByIep + subtotalRows partagés avec la vue ; corps HTML fidèle aux documents SYGREN (en-tête institutionnel + boîte de titre + tableau paysage 14 colonnes : N° / ÉCOLE / CODE / INSCRITS G-F-T / PRÉSENTS G-F-T / ADMIS G-F-T / TAUX / MOY. /20) — sections par IEP (bande verte) avec sous-totaux (bande orange) et TOTAL GÉNÉRAL (vert, blanc) ; WORD = buildWordShell A4 PAYSAGE (.doc MSO) ; EXCEL = exceljs (titres fusionnés, en-tête 2 lignes avec fusions G/F/T, valeurs numériques, zebra, sous-totaux, TOTAL, impression paysage fitToWidth) ; PDF = iframe caché → « Enregistrer au format PDF » (@page A4 landscape). Pied de document : seuil officiel + normalisation /20 + sessions brouillon/annulées exclues.
+- **Nouveau components/views/global-synthese-view.tsx** : onglet « Synthèse globale » — sélecteurs Mois (mois avec compositions du périmètre) + Année (auto-sélection du couple le plus récent, jamais d'appel sur un mois vide) ; 6 cartes de statistiques globales (écoles, inscrits, présents, admis, taux, moyenne /20) ; avertissement ambre si sessions EN COURS (provisoire) ; tableau groupé par IEP (bandes + sous-totaux + TOTAL, badge « en cours » par école) ; boutons PDF / Word / Excel (Task 71 : Word/Excel = Super Admin, PDF = print-guard, sinon ExportLockBadge).
+- **results-view.tsx** : ResultsTab + « synthese-globale », onglet (Building2) rendu UNIQUEMENT pour admin/inspector/conseiller.
+
+### Vérifications
+- go build + go vet 0 erreur ; tsc --noEmit 0 erreur ; next build OK.
+- Test END-TO-END sur Neon (backend local + JWT admin) : décembre 2026 → 116 écoles (1 session à école orpheline — école supprimée — correctement ignorée), inscrits 7543, présents 4561, admis 3769, taux 82,64 %, moyenne 12,92/20 ; novembre 2026 → 12 écoles, taux 71,1 %. CONCORDANCE SQL INDÉPENDANTE : présents / admis / inscrits identiques à la ligne près (vérify_global_synthese.py) ; seuil settings 10/20 confirmé.
+- Rendu document vérifié : HTML généré par la lib (Bun) → 116 lignes, section IEP DABOU 1, sous-total + TOTAL GÉNÉRAL présents ; Excel relu par exceljs (titres, en-têtes G/F/T, valeurs numériques, TOTAL 7543/12,92) ; PDF de contrôle du HTML (6 pages paysage « à l'italienne ») : en-tête institutionnel, bandeau titre, avertissement, tableau complet.

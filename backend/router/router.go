@@ -375,6 +375,14 @@ func New(cfg *config.Config) http.Handler {
                 // === Synthèse + Relevé (données JSON pour rendu HTML frontend) ===
                 // RBAC : scope vérifié dans le handler (admin = toutes, director = son école, etc.)
                 r.Get("/api/reports/synthese-data", handlers.GetSyntheseData)
+                // Document « SYNTHÈSE GLOBALE DES COMPOSITIONS » (module Résultats
+                // → onglet « Synthèse globale ») : toutes les écoles du périmètre
+                // pour UN mois (composition mensuelle) — effectifs, présents,
+                // admis G/F/T + taux + moyenne /20 normalisée, groupées par IEP.
+                // RBAC : admin = toute la DREN, inspector = son IEP,
+                // conseiller = son secteur, director/teacher = leur école
+                // (vérifiés dans le handler — même convention que le palmarès).
+                r.Get("/api/reports/global-synthese", handlers.GetGlobalSyntheseData)
                 r.Get("/api/reports/releve-data", handlers.GetReleveData)
                 r.Get("/api/reports/releve-classes", handlers.ListReleveClasses)
                 // Document « ÉTAT NOMINATIF DU PERSONNEL » (module Utilisateurs) :

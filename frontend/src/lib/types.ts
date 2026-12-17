@@ -1592,3 +1592,92 @@ export interface EndOfYearSheet {
   // v2 — Portail Parent : ID de l'élève recherché (isole son bulletin)
   student_id?: string | null;
 }
+
+// ═════════════════════════════════════════════════════════════════════════
+// Synthèse GLOBALE des compositions — toutes les écoles, chaque mois
+// (module Résultats → onglet « Synthèse globale » — GET /api/reports/global-synthese)
+// ═════════════════════════════════════════════════════════════════════════
+
+/** Une ligne du document = une ÉCOLE (composition du mois dans le
+ *  périmètre de l'utilisateur : DREN / IEP / secteur / école).
+ *  Échelles : la moyenne est NORMALISÉE sur /20 (CP /10 × 2) pour
+ *  comparer des valeurs homogènes entre niveaux. */
+export interface GlobalSyntheseSchoolRow {
+  school_id: string;
+  school_name: string;
+  school_code: string;
+  iep_id: string;
+  iep_name: string;
+  iep_region: string;
+  sector_name: string;
+  session_id: string;
+  /** Numéro de la composition retenue (la plus récente du mois). */
+  eval_number: number;
+  /** Statut de la session : open (provisoire) / closed / validated / archived. */
+  status: string;
+  inscrits_g: number;
+  inscrits_f: number;
+  inscrits_t: number;
+  presents_g: number;
+  presents_f: number;
+  presents_t: number;
+  admis_g: number;
+  admis_f: number;
+  admis_t: number;
+  /** Taux de réussite % (0 si aucun présent). */
+  taux_g: number;
+  taux_f: number;
+  taux_t: number;
+  /** Moyenne de l'école /20 (moyenne des moyennes normalisées). */
+  moyenne: number;
+  /** Σ des moyennes normalisées (sous-totaux IEP : moyenne pondérée
+   *  = Σ moyenne_sum / Σ présents). */
+  moyenne_sum: number;
+}
+
+/** Ligne TOTAL du document (toutes les écoles du périmètre). */
+export interface GlobalSyntheseTotals {
+  schools: number;
+  inscrits_g: number;
+  inscrits_f: number;
+  inscrits_t: number;
+  presents_g: number;
+  presents_f: number;
+  presents_t: number;
+  admis_g: number;
+  admis_f: number;
+  admis_t: number;
+  taux_g: number;
+  taux_f: number;
+  taux_t: number;
+  /** Moyenne pondérée /20 (Σ moyenne_sum / Σ présents). */
+  moyenne: number;
+  moyenne_sum: number;
+}
+
+/** En-tête institutionnel du document : single_iep=true → toutes les
+ *  écoles relèvent d'UNE inspection (cas inspecteur/conseiller/directeur),
+ *  l'en-tête porte son nom ; sinon en-tête générique DREN (les noms
+ *  d'IEP apparaissent dans les sections du tableau). */
+export interface GlobalSyntheseHeader {
+  iep_name: string;
+  iep_region: string;
+  single_iep: boolean;
+  inspector_name: string;
+  inspector_phone: string;
+  iep_bp: string;
+}
+
+/** Réponse complète de GET /api/reports/global-synthese?month=&year= */
+export interface GlobalSyntheseData {
+  month: number;
+  year: number;
+  eval_label: string;
+  /** Écoles du périmètre ayant une composition ce mois-là. */
+  schools_count: number;
+  /** Sessions « open » (données provisoires — avertissement UI + pied). */
+  provisional_count: number;
+  header: GlobalSyntheseHeader;
+  schools: GlobalSyntheseSchoolRow[];
+  totals: GlobalSyntheseTotals;
+}

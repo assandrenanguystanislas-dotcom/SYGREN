@@ -23,6 +23,7 @@ import {
   FileSpreadsheet,
   FileDown,
   Eye,
+  Building2,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -43,6 +44,7 @@ import {
 import { SyntheseDocument } from "./synthese-document";
 import { StudentAnnualCard } from "./student-annual-card";
 import { StudentDetailDialog } from "./student-detail-dialog";
+import { GlobalSyntheseView } from "./global-synthese-view";
 import {
   EVAL_TYPE_LABELS,
   MENTION_COLOR_CLASSES,
@@ -913,6 +915,7 @@ function ErrorState({ message }: { message: string }) {
 type ResultsTab =
   | "classement"
   | "cm2"
+  | "synthese-globale"
   | "palmares"
   | "pda"
   | "timeline"
@@ -928,6 +931,11 @@ export function ResultsView({
   initialTab?: Extract<ResultsTab, "classement" | "pda">;
 } = {}) {
   const [tab, setTab] = useState<ResultsTab>(initialTab ?? "classement");
+  // Synthèse globale (toutes les écoles, chaque mois) : onglet visible
+  // uniquement pour les rôles multi-écoles (admin / inspector / conseiller)
+  // — les données restent de toute façon bornées côté handler.
+  const role = useAuthStore((s) => s.user?.role);
+  const canSeeGlobalSynthese = role === "admin" || role === "inspector" || role === "conseiller";
   return (
     <Tabs
       value={tab}
@@ -947,6 +955,12 @@ export function ResultsView({
           <Medal className="w-3.5 h-3.5" />
           Palmarès
         </TabsTrigger>
+        {canSeeGlobalSynthese && (
+          <TabsTrigger value="synthese-globale" className="gap-1.5">
+            <Building2 className="w-3.5 h-3.5" />
+            Synthèse globale
+          </TabsTrigger>
+        )}
         <TabsTrigger value="pda" className="gap-1.5">
           <FileText className="w-3.5 h-3.5" />
           Plan d&apos;action IEPP
@@ -969,6 +983,11 @@ export function ResultsView({
       <TabsContent value="palmares" className="space-y-4">
         <PalmaresView />
       </TabsContent>
+      {canSeeGlobalSynthese && (
+        <TabsContent value="synthese-globale" className="space-y-4">
+          <GlobalSyntheseView />
+        </TabsContent>
+      )}
       <TabsContent value="pda" className="space-y-4">
         <PdaView />
       </TabsContent>

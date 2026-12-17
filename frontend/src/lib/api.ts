@@ -47,6 +47,7 @@ import type {
   SessionResults,
   DecisionConseil,
   EndOfYearSheet,
+  GlobalSyntheseData,
   EvalType,
   AnnualResult,
   PalmaresEvent,
@@ -1334,6 +1335,19 @@ export const reportsApi = {
     if (year) qs.set("year", String(year));
     return apiFetch<EndOfYearSheet>(`/api/reports/end-of-year?${qs.toString()}`);
   },
+
+  /**
+   * SYNTHÈSE GLOBALE DES COMPOSITIONS (module Résultats → onglet
+   * « Synthèse globale ») : pour UN mois, une ligne par école du
+   * périmètre (effectifs, présents, admis G/F/T + taux + moyenne /20
+   * normalisée), groupées par IEP avec sous-totaux et ligne TOTAL.
+   * RBAC : admin = toute la DREN, inspector = son IEP, conseiller = son
+   * secteur, director/teacher = leur école (vérifiés côté handler).
+   */
+  getGlobalSynthese: (month: number, year: number) =>
+    apiFetch<GlobalSyntheseData>(
+      `/api/reports/global-synthese?month=${month}&year=${year}`,
+    ),
 
   /**
    * Liste les classes associées à une session (pour itérer et générer
