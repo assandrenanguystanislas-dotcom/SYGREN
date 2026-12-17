@@ -157,12 +157,47 @@ function fmtPct(v: number): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
+// Identité de périmètre — le conseiller porte le nom de SON secteur
+// ─────────────────────────────────────────────────────────────────────────
+
+/** Bande de section d'un groupe d'IEP : avec secteur du conseiller,
+ *  « SECTEUR PÉDAGOGIQUE DE X — INSPECTION DE Y — DREN Z » ; sinon la
+ *  bande historique « INSPECTION DE Y — DREN Z ». */
+function sectionBandText(d: GlobalSyntheseData, g: GlobalSyntheseIepGroup, upper: boolean): string {
+  const iepName = upper ? g.iepName.toUpperCase() : g.iepName;
+  const region = g.iepRegion ? (upper ? g.iepRegion.toUpperCase() : g.iepRegion) : "";
+  const iep = `INSPECTION DE ${iepName}${region ? ` — DREN ${region}` : ""}`;
+  if (d.header.sector_name) {
+    const sector = upper ? d.header.sector_name.toUpperCase() : d.header.sector_name;
+    return `SECTEUR PÉDAGOGIQUE DE ${sector} — ${iep}`;
+  }
+  return iep;
+}
+
+/** Libellé du sous-total d'un groupe : pour un conseiller dont le secteur
+ *  ne couvre qu'UNE IEP, le sous-total IEP EST le total du secteur —
+ *  « TOTAL SECTEUR X » ; sinon « TOTAL {IEP} » (plusieurs IEP dans le
+ *  périmètre — les sous-totaux restent par IEP). */
+function subtotalLabelText(d: GlobalSyntheseData, g: GlobalSyntheseIepGroup, groupCount: number, upper: boolean): string {
+  if (d.header.sector_name && groupCount === 1) {
+    const sector = upper ? d.header.sector_name.toUpperCase() : d.header.sector_name;
+    return `TOTAL SECTEUR ${sector}`;
+  }
+  return upper ? `TOTAL ${g.iepName.toUpperCase()}` : `TOTAL ${g.iepName}`;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
 // En-tête institutionnel (fidèle aux documents SYGREN)
 // ─────────────────────────────────────────────────────────────────────────
 
 function buildInstitutionHeaderHtml(input: GlobalSyntheseExportInput, armoiriesImg: string): string {
   const h = input.data.header;
   const region = h.iep_region || "..............";
+  // Secteur du conseiller (« chaque conseiller doit avoir les synthèses
+  // globales de son secteur ») : ligne institutionnelle entre l'IEP et le BP.
+  const sectorLines = h.sector_name
+    ? `<p style="font-weight:bold; margin:0;">SECTEUR PÉDAGOGIQUE DE ${escHtml(h.sector_name)}</p>`
+    : "";
   const left = `
     <p style="font-weight:bold; margin:0;">République de Côte d'Ivoire</p>
     <p style="font-weight:bold; margin:0;">Ministère de l'Éducation Nationale</p>
@@ -172,8 +207,9 @@ function buildInstitutionHeaderHtml(input: GlobalSyntheseExportInput, armoiriesI
       h.single_iep
         ? `<p style="font-weight:bold; margin:0;">Inspection de l'Enseignement</p>
     <p style="font-weight:bold; margin:0;">Préscolaire et Primaire de ${escHtml(h.iep_name || "..............")}</p>
+    ${sectorLines}
     <p style="font-weight:bold; margin:0;">BP : ${escHtml(h.iep_bp || ".........")} / Tél : ${escHtml(h.inspector_phone || "............")}</p>`
-        : `<p style="font-weight:bold; margin:0;">Synthèse consolidée des inspections de la DREN</p>`
+        : `${sectorLines}<p style="font-weight:bold; margin:0;">Synthèse consolidée des inspections de la DREN</p>`
     }`;
   const right = `
     <p style="font-weight:bold; margin:0 0 4px 0;">Union - Discipline - Travail</p>
@@ -257,13 +293,13 @@ export function buildGlobalSyntheseBodyHtml(input: GlobalSyntheseExportInput, ar
   <td style="${CELL_BASE} background:${CI_ORANGE_BG}; text-align:center; font-size:8pt;"><b>${fmtFr(st.moyenne, 2)}</b></td>
 </tr>`;
 
-  // Sections par IEP (avec région).
+  // Sections par IEP (avec région) — bande secteur du conseiller.
   const sectionRows = groups
     .map((g) => {
-      const head = `<tr><td colspan="14" style="${CELL_BASE} background:#DDF0E6; text-align:left; font-weight:bold; font-size:8.5pt; color:${CI_GREEN_TEXT};">INSPECTION DE ${escHtml(
-        g.iepName,
-      )}${g.iepRegion ? ` — DREN ${escHtml(g.iepRegion)}` : ""}</td></tr>`;
-      return `${head}${g.rows.map(schoolRow).join("\n")}${subtotalRow(g.subtotal, `TOTAL ${g.iepName}`)}`;
+      const head = `<tr><td colspan="14" style="${CELL_BASE} background:#DDF0E6; text-align:left; font-weight:bold; font-size:8.5pt; color:${CI_GREEN_TEXT};">${escHtml(
+        sectionBandText(d, g, false),
+      )}</td></tr>`;
+      return `${head}${g.rows.map(schoolRow).join("\n")}${subtotalRow(g.subtotal, subtotalLabelText(d, g, groups.length, false))}`;
     })
     .join("\n");
 
@@ -286,7 +322,9 @@ export function buildGlobalSyntheseBodyHtml(input: GlobalSyntheseExportInput, ar
 
   const emptyRow =
     d.schools.length === 0
-      ? `<tr><td colspan="14" style="${CELL_BASE} text-align:center; padding:14px;">Aucune composition de ce mois dans votre périmètre (les sessions en brouillon ou annulées ne sont pas comptées).</td></tr>`
+      ? `<tr><td colspan="14" style="${CELL_BASE} text-align:center; padding:14px;">Aucune composition de ce mois ${
+          d.header.sector_name ? `dans le secteur de ${escHtml(d.header.sector_name)}` : "dans votre périmètre"
+        } (les sessions en brouillon ou annulées ne sont pas comptées).</td></tr>`
       : "";
 
   const provisionalNote =
@@ -331,18 +369,26 @@ ${provisionalNote}
 }
 
 /** Titre du document — Task 94 : suffixé par le type de synthèse
- *  (« CP1 AU CM1 » / « CM2 » ; sans suffixe en mode historique). */
+ *  (« CP1 AU CM1 » / « CM2 » ; sans suffixe en mode historique) ; pour un
+ *  conseiller, le document porte SON secteur (« … DU SECTEUR DE … »). */
 export function globalSyntheseTitle(d: GlobalSyntheseData): string {
+  const sector = d.header.sector_name ? ` DU SECTEUR DE ${d.header.sector_name}` : "";
   return d.group_label
-    ? `SYNTHÈSE GLOBALE DES COMPOSITIONS — ${d.group_label}`
-    : "SYNTHÈSE GLOBALE DES COMPOSITIONS";
+    ? `SYNTHÈSE GLOBALE DES COMPOSITIONS${sector} — ${d.group_label}`
+    : `SYNTHÈSE GLOBALE DES COMPOSITIONS${sector}`;
 }
 
 /** Nom de fichier de base (sans extension, slugifié) — Task 94 : le type
- *  de synthèse (CP1 AU CM1 / CM2) distingue les deux documents. */
+ *  de synthèse (CP1 AU CM1 / CM2) distingue les deux documents ; le
+ *  secteur du conseiller distingue les documents entre conseillers. */
 export function globalSyntheseFileBase(input: GlobalSyntheseExportInput): string {
   const group = input.data.group_label ? ` ${input.data.group_label.toLowerCase()}` : "";
-  return slugFile(`synthese globale compositions${group} ${input.monthYearLabel.toLowerCase()}`);
+  const sector = input.data.header.sector_name
+    ? ` secteur ${input.data.header.sector_name.toLowerCase()}`
+    : "";
+  return slugFile(
+    `synthese globale compositions${sector}${group} ${input.monthYearLabel.toLowerCase()}`,
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -450,9 +496,7 @@ export async function exportGlobalSyntheseWord(
     ? `<img src="${b64}" width="60" height="60" alt="" style="width:60px;height:60px;object-fit:contain;">`
     : "";
   const html = buildWordShell({
-    title: input.data.group_label
-      ? `Synthèse globale des compositions — ${input.data.group_label.toLowerCase()}`
-      : "Synthèse globale des compositions",
+    title: globalSyntheseTitle(input.data).toLowerCase(),
     orientation: "landscape",
     marginMm: 9,
     styles: `table { border-collapse:collapse; }
@@ -515,9 +559,13 @@ export async function exportGlobalSyntheseExcel(
     { text: globalSyntheseTitle(d), size: 14, bold: true },
     { text: input.monthYearLabel, size: 11, bold: true, color: "FF00734A" },
     {
-      text: d.header.single_iep
-        ? `${d.header.iep_region ? `DREN ${d.header.iep_region} — ` : ""}IEPP ${d.header.iep_name}`
-        : `DREN ${d.header.iep_region || "—"} — toutes inspections`,
+      text: d.header.sector_name
+        ? `${d.header.iep_region ? `DREN ${d.header.iep_region} — ` : ""}${
+            d.header.single_iep && d.header.iep_name ? `IEPP ${d.header.iep_name} — ` : ""
+          }SECTEUR PÉDAGOGIQUE DE ${d.header.sector_name}`
+        : d.header.single_iep
+          ? `${d.header.iep_region ? `DREN ${d.header.iep_region} — ` : ""}IEPP ${d.header.iep_name}`
+          : `DREN ${d.header.iep_region || "—"} — toutes inspections`,
       size: 9.5,
       bold: true,
     },
@@ -595,10 +643,10 @@ export async function exportGlobalSyntheseExcel(
   let rowIdx = 7;
   let n = 0;
   for (const g of groupsIep) {
-    // Bande de section IEP.
+    // Bande de section IEP (secteur du conseiller en tête le cas échéant).
     ws.mergeCells(rowIdx, 1, rowIdx, COLS);
     const sec = ws.getRow(rowIdx).getCell(1);
-    sec.value = `INSPECTION DE ${g.iepName.toUpperCase()}${g.iepRegion ? ` — DREN ${g.iepRegion}` : ""}`;
+    sec.value = sectionBandText(d, g, true);
     sec.font = font(9, true, "FF00734A");
     sec.fill = fill("FFDDF0E6");
     sec.alignment = { horizontal: "left", vertical: "middle" };
@@ -633,7 +681,7 @@ export async function exportGlobalSyntheseExcel(
     const st = g.subtotal;
     writeNumericRow(
       rowIdx,
-      ["", `TOTAL ${g.iepName.toUpperCase()}`, "", st.inscrits_g, st.inscrits_f, st.inscrits_t, st.presents_g, st.presents_f, st.presents_t, st.admis_g, st.admis_f, st.admis_t, st.presents_t > 0 ? st.taux_t : "—", st.presents_t > 0 ? st.moyenne : "—"],
+      ["", subtotalLabelText(d, g, groupsIep.length, true), "", st.inscrits_g, st.inscrits_f, st.inscrits_t, st.presents_g, st.presents_f, st.presents_t, st.admis_g, st.admis_f, st.admis_t, st.presents_t > 0 ? st.taux_t : "—", st.presents_t > 0 ? st.moyenne : "—"],
       { bold: true, bg: "FFFDEBDA" },
     );
     rowIdx += 1;

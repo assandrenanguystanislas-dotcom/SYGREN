@@ -5,10 +5,11 @@
 // exportable en PDF / Word / Excel.
 //
 // Une ligne par école du périmètre de l'utilisateur (admin = DREN,
-// inspector = IEP, conseiller = secteur — RBAC vérifié côté handler) pour
-// la composition mensuelle choisie (mois + année) : effectifs, présents,
-// admis G/F/T + taux de réussite + moyenne /20 normalisée. Sections par
-// IEP avec sous-totaux + ligne TOTAL GÉNÉRAL.
+// inspector = IEP, conseiller = SECTEUR — RBAC vérifié côté handler ; le
+// document du conseiller porte le nom de SON secteur) pour la composition
+// mensuelle choisie (mois + année) : effectifs, présents, admis G/F/T +
+// taux de réussite + moyenne /20 normalisée. Sections par IEP avec
+// sous-totaux + ligne TOTAL GÉNÉRAL.
 //
 // Les sessions en brouillon ou annulées ne sont pas comptées ; les
 // sessions « open » sont signalées (⚠ en cours — chiffres provisoires).
@@ -274,8 +275,11 @@ export function GlobalSyntheseView() {
               <div>
                 <h2 className="font-semibold text-base">Synthèse globale des compositions</h2>
                 <p className="text-xs text-muted-foreground">
-                  Toutes les écoles de votre périmètre — deux types : CP1 → CM1 et CM2, groupées par
-                  inspection (IEP)
+                  {user?.role === "conseiller"
+                    ? "Les écoles de VOTRE SECTEUR — deux types : CP1 → CM1 et CM2, groupées par inspection (IEP)"
+                    : user?.role === "inspector"
+                      ? "Les écoles de votre inspection — deux types : CP1 → CM1 et CM2, groupées par inspection (IEP)"
+                      : "Toutes les écoles de la DREN — deux types : CP1 → CM1 et CM2, groupées par inspection (IEP)"}
                 </p>
               </div>
             </div>
@@ -376,7 +380,9 @@ export function GlobalSyntheseView() {
           <CardContent className="py-12 text-center">
             <School className="w-8 h-8 mx-auto mb-3 text-primary/50" />
             <p className="text-sm font-medium">
-              Aucune composition de ce mois dans votre périmètre
+              {data?.header.sector_name
+                ? `Aucune composition de ce mois dans le secteur de ${data.header.sector_name}`
+                : "Aucune composition de ce mois dans votre périmètre"}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
               Type {GROUPS.find((g) => g.key === group)?.label} — les sessions en brouillon ou annulées ne
@@ -434,7 +440,11 @@ export function GlobalSyntheseView() {
                   Synthèse {GROUPS.find((g) => g.key === group)?.label} — {monthLabel(data.month)} {data.year}
                   <span className="text-xs font-normal text-muted-foreground">
                     ({data.schools_count} école(s)
-                    {data.header.single_iep ? ` — IEPP ${data.header.iep_name}` : " — toutes inspections"})
+                    {data.header.sector_name
+                      ? ` — secteur de ${data.header.sector_name}${data.header.single_iep ? ` — IEPP ${data.header.iep_name}` : ""}`
+                      : data.header.single_iep
+                        ? ` — IEPP ${data.header.iep_name}`
+                        : " — toutes inspections"})
                   </span>
                 </CardTitle>
                 {/* Exports PDF / Word / Excel — Task 71 : Word/Excel réservés

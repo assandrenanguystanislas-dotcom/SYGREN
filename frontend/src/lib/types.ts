@@ -1666,6 +1666,10 @@ export interface GlobalSyntheseHeader {
   inspector_name: string;
   inspector_phone: string;
   iep_bp: string;
+  /** Nom du SECTEUR du conseiller connecté (vide pour les autres rôles) :
+   *  le document porte « SECTEUR PÉDAGOGIQUE DE … » — chaque conseiller a
+   *  les synthèses globales de SON secteur. */
+  sector_name: string;
 }
 
 /** Réponse complète de GET /api/reports/global-synthese?month=&year=&group= */

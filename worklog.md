@@ -5657,3 +5657,22 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 - CONCORDANCE SQL INDÉPENDANTE (verify_global_synthese_94.py, réplique exacte du handler) — déc. 2026 : CP1-CM1 = 40 écoles, 5337 inscrits, 3186 présents, 2490 admis, taux 78,15 %, moyenne 12,37/20 ; CM2 = 69 écoles, 2148 inscrits, 1378 présents, 1282 admis, taux 93,03 %, moyenne 14,19/20 ; toutes classes = 116 écoles, 7545 inscrits, 4564 présents, 3772 admis, 82,65 %, 12,92/20 (inchangé). Recoupements : 5337 + 2148 + 60 maternelle = 7545 inscrits, présents 3186 + 1378 = 4564, admis 2490 + 1282 = 3772 — chaque élève compte dans un seul type (données réelles : 43 écoles ont des élèves CP1-CM1 actifs, 74 des élèves CM2).
 - Rendu documents (Bun, fixtures backend local Neon) : HTML — titre « SYNTHÈSE GLOBALE DES COMPOSITIONS — CP1 AU CM1 » / « — CM2 », 40 / 69 lignes, sections IEP + TOTAL GÉNÉRAL ; Excel relu par exceljs — titre A1 suffixé, « TOTAL GÉNÉRAL — 40 ÉCOLE(S) » inscrits T=5337 / présents T=3186 / admis T=2490.
 - Aucune modification de schéma → rien à synchroniser sur Neon (le backfill du boot recalcule les mêmes ssr).
+
+## Task 95 — 2026-12-18 — Synthèse globale du conseiller : le document porte SON secteur
+
+**Demande** : « chaque conseiller doit avoir les synthèses globales de son secteur ».
+
+### État des lieux (avant modifications)
+- Le RBAC sectoriel existait DÈS la Task 93 (miroir du palmarès/ListSessions) : `schools.sector_id = conseillerSectorID(r)` — vérifié EN PRODUCTION avec un compte conseiller temporaire (secteur TOUPAH, créé puis supprimé) : déc. 2026, group=cp1-cm1 → 5 écoles / 582 inscrits / 312 présents / 255 admis (81,73 %), group=cm2 → 7 écoles / 196 inscrits / 123 présents / 118 admis (95,93 %) — strictement les écoles du secteur, aucune fuite hors secteur ; la liste des sessions (sélecteurs mois/année de l'UI) est scopée pareil (11 compositions → déc. et nov. 2026).
+- Ce qui manquait : l'IDENTITÉ du document. Le conseiller recevait un document à en-tête IEP (« Inspection … de DABOU 1 »), sans aucune mention de son secteur — ni dans l'en-tête institutionnel, ni dans le titre, ni dans les sections, ni dans les noms de fichiers.
+
+### Changements
+- **Backend** (handlers/global_synthese.go) : `GlobalSyntheseHeader` enrichi `sector_name` (nom du secteur du conseiller connecté, résolu users.sector_id → sectors.name ; vide pour les autres rôles) ; résolu même si aucune composition ce mois (l'état vide de l'UI peut nommer le secteur).
+- **Frontend types.ts** : `sector_name: string` sur GlobalSyntheseHeader.
+- **Vue** (global-synthese-view.tsx) : sous-titre adapté au rôle (« Les écoles de VOTRE SECTEUR … » pour le conseiller, « …de votre inspection… » pour l'inspecteur, « Toutes les écoles de la DREN… » pour l'admin) ; titre du tableau « — secteur de TOUPAH — IEPP DABOU 1 » le cas échéant ; état vide « Aucune composition … dans le secteur de X ».
+- **Exports** (global-synthese-exports.ts) : en-tête institutionnel PDF/Word — ligne « SECTEUR PÉDAGOGIQUE DE X » entre l'IEP et le BP ; titre du document « SYNTHÈSE GLOBALE DES COMPOSITIONS DU SECTEUR DE X — CP1 AU CM1 » (aussi 1re ligne Excel + métadonnée Word) ; bandes de section « SECTEUR PÉDAGOGIQUE DE X — INSPECTION DE Y — DREN Z » ; sous-totals : secteur mono-IEP → « TOTAL SECTEUR X » (sinon « TOTAL {IEP} ») ; ligne 3 Excel « DREN … — IEPP … — SECTEUR PÉDAGOGIQUE DE X » ; noms de fichiers `…-secteur-toupah-cp1-au-cm1-…`. Aides partagées `sectionBandText()` / `subtotalLabelText()` (HTML et Excel, casse paramétrable).
+
+### Vérifications
+- go build/vet/test 0 erreur ; tsc --noEmit 0 erreur ; next build OK.
+- Rendu documents vérifié (fixtures PROD réelles capturées via un compte conseiller temporaire, puis supprimé) : HTML conseiller — titre « SYNTHÈSE GLOBALE DES COMPOSITIONS DU SECTEUR DE TOUPAH — CP1 AU CM1 », en-tête avec ligne SECTEUR PÉDAGOGIQUE DE TOUPAH, bande « SECTEUR PÉDAGOGIQUE DE TOUPAH — INSPECTION DE IEP DABOU 1 — DREN … », « TOTAL SECTEUR TOUPAH » ; Excel relu par exceljs — mêmes chaînes, TOTAL GÉNÉRAL cohérent (5 écoles / 582 inscrits) ; document admin inchangé (aucun sector_name → chaînes historiques).
+- Aucune modification de schéma → rien à synchroniser sur Neon.

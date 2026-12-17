@@ -12,7 +12,10 @@ package handlers
 // Périmètre (RBAC, même convention que le palmarès / ListSessions) :
 //   - admin              : toute la DREN (toutes les écoles)
 //   - inspector          : les écoles de SON IEP
-//   - conseiller         : les écoles de SON secteur
+//   - conseiller         : les écoles de SON secteur — et le document porte
+//     SON nom de secteur (header.sector_name → « chaque conseiller doit
+//     avoir les synthèses globales de son secteur » : en-tête institutionnel
+//     « SECTEUR PÉDAGOGIQUE DE … », titre, sections et fichiers exports)
 //   - director / teacher : SON école (l'onglet est masqué dans l'UI —
 //     leur synthèse reste le document par école « Synthèses PDF »)
 //   - parent : refusé (portail dédié)
@@ -120,6 +123,11 @@ type GlobalSyntheseHeader struct {
 	InspectorName  string `json:"inspector_name"`
 	InspectorPhone string `json:"inspector_phone"`
 	IEPBP          string `json:"iep_bp"`
+	// Nom du SECTEUR du conseiller (vide pour les autres rôles) — les
+	// exports affichent « SECTEUR PÉDAGOGIQUE DE … » et le titre porte
+	// « … DU SECTEUR DE … ». Résolu depuis users.sector_id → sectors.name
+	// (même source que le filtre de périmètre ci-dessous).
+	SectorName string `json:"sector_name"`
 }
 
 // GetGlobalSyntheseData — GET /api/reports/global-synthese?month=&year=&group=
@@ -166,6 +174,7 @@ func GetGlobalSyntheseData(w http.ResponseWriter, r *http.Request) {
 		Where("evaluation_sessions.status IN ?", []string{"open", "closed", "validated", "archived"})
 
 	scopeEmpty := false
+	conseillerSector := "" // secteur du conseiller courant (identité du document)
 	switch role {
 	case "director", "teacher":
 		schoolID := ctxSchoolID(r)
@@ -179,6 +188,7 @@ func GetGlobalSyntheseData(w http.ResponseWriter, r *http.Request) {
 		if sectorID == "" {
 			scopeEmpty = true
 		} else {
+			conseillerSector = sectorID
 			q = q.Where("schools.sector_id = ?", sectorID)
 		}
 	case "inspector":
@@ -472,6 +482,16 @@ func GetGlobalSyntheseData(w http.ResponseWriter, r *http.Request) {
 			header.InspectorName = first.InspectorName
 			header.InspectorPhone = first.InspectorPhone
 			header.IEPBP = first.BP
+		}
+	}
+
+	// Secteur du conseiller : le document est une synthèse DE SON SECTEUR
+	// (résolu même si aucune composition ce mois — la vue peut alors
+	// afficher « Aucune composition … dans le secteur de … »).
+	if conseillerSector != "" {
+		var sec models.Sector
+		if err := database.DB.Select("name").First(&sec, "id = ?", conseillerSector).Error; err == nil {
+			header.SectorName = sec.Name
 		}
 	}
 
