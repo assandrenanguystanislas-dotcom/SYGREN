@@ -5580,3 +5580,36 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 - Render : dep-dchhq7p42hec73eo39ng LIVE sur d95f24a ; backend /api/health 200 ; frontend 200 ;
 - scripts : audit_casse_91ter.py, normalize_matricules_91ter.py.
 
+
+## Task 92 — Anti-doublon par NOM SEUL (école entière) : signaler + enlever automatiquement (2026-12-17)
+
+### Demande
+« les doublons doivent etre signales et etre enleves automatiquement dès que les noms sont les memes » — élargit Task 91/91-ter : la comparaison n'est plus limitée à même classe + même sexe, mais portée sur le nom normalisé seul (casse/accents/séparateurs tolérés) dans toute l'école, et les doublons DÉJÀ EN BASE sont réconciliés (plus d'attente d'un futur import matriculé).
+
+### Diagnostic (audit_noms_92.py)
+- 110 groupes de doublons par nom seul dans une même école : **90** même classe+sexe (tous-sans-matricule, en attente depuis 91-ter — jamais absorbés faute d'import matriculé : « Ebenezer AGNERO » ×8, « Jean Martin Emmanuel KOFFI » ×8…), **6** même classe/sexe différent (« YEI RUTH AKPA » F matriculée 30003596K + copie M, « Aminata Diarra » M et F à ANSAR SUNNA), **14** entre classes différentes (Boukary Sawadogo CM2/CE1, Moïse ESSIAGNE CE2/CM1, Bassiratou Ouedraogo MS/CM1…) ;
+- effet de bord découvert : **1257 grades, 55 bulletins et 56 moyennes orphelins** (student_id sans élève — résidus de suppressions d'élèves avant cascade ; 0 ne provenait de Task 92).
+
+### Code (students.go, deploy à venir)
+1. **BulkCreateStudents** — dédoublonnage par nom seul dans l'ÉCOLE (toutes classes/sexes) :
+   - 6a-0 doublon intra-fichier : un même nom déjà traité à une ligne précédente → ligne ignorée, entrée skipped[] avec le n° de ligne d'origine ;
+   - 6a-1 doublon déjà matriculé en base (autre matricule, même nom normalisé) → ligne ignorée et signalée avec le nom du matricule et de la classe de l'élève existant ;
+   - 6a adoption élargie : l'homonyme sans matricule est cherché dans TOUTE l'école — si sa classe diffère de la ligne, le message de fusion le signale explicitement (« fusion : homonyme déjà inscrit sans matricule en X (ligne déclarée en Y)… »), classe de l'élève existant conservée ;
+   - absorption multiple élargie à l'école entière (grades/pda/bulletins réassignés, ssr supprimés, doublon supprimé) ;
+   - 6b lignes sans matricule : ignorées si le nom existe déjà dans l'école (base ou fichier), signal précisant nom et classe de l'élève existant.
+2. **CreateStudent (saisie manuelle)** — même règle : un élève du même nom (casse/accents tolérés) déjà inscrit dans l'école → **409 doublon refusé** avec l'identité de l'élève existant (plus aucun doublon ne peut être créé à la main).
+3. **DeleteStudent** — suppression en CASCADE dans une transaction (grades, pda_results, report_cards, student_session_results puis l'élève) : plus jamais d'orphelins à une suppression manuelle.
+
+### Données (reconcile_noms_92.py + cleanup_orphans_92.py, dry-run puis --apply, backups JSON)
+- **140 doublons supprimés** sur 107 groupes (backup backup_92_noms.json) ; survivant par groupe : 1) le seul matriculé, 2) sinon le seul avec des notes, 3) sinon le plus ancien — absorption miroir du backend (147 grades réassignés, 34 notes en conflit même matière+session supprimées côté doublon, 0 bulletin, 0 PDA en conflit) ; les 2 homonymes inter-classes « à arbitrer » de 91-ter (ABDOULDRAMANE KONE CE2/CM1, Yaya KONE CP1/CM1) sont résolus par la nouvelle règle (le matriculé survit, les notes du doublon lui sont rattachées) ;
+- **1368 lignes orphelines purgées** (1257 grades, 55 bulletins, 56 ssr — backup backup_92_orphelins.json) ;
+- base après : **7805 élèves** (7945−140), 0 note dupliquée (même élève/matière/session), 0 matricule en double, 0 orphelin.
+
+### Cas restants à arbitrer par l'école/IEP (jamais touchés automatiquement)
+3 paires tous-matriculés avec DEUX matricules officiels distincts (identité non tranchable par le code) : PRINCE JEAN CHRIST BIHOUN ×2 CM1 (28176029U/27012182S), MARIE PRECIEUSE TCHIMOU ×2 CE2 (29731596Y/29142491R), NAFISSATOU OUEDRAOGO CP1/CM2 (3184R12/27725151Q) — l'import les signale désormais en skipped[] si l'une des lignes est ré-importée.
+
+### Vérifications
+- go build/vet/test OK (normalizeMatricule + normNameKey PASS) ;
+- élèves=7805 attendu=7805 ; groupes restants = 3 (exclus volontairement, listés ci-dessus) ;
+- les moyennes de session des élèves absorbés sont recalculées automatiquement au redémarrage du service (BackfillStudentSessionResults) ;
+- scripts : audit_noms_92.py, reconcile_noms_92.py, cleanup_orphans_92.py.

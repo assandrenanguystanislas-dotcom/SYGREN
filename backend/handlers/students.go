@@ -298,14 +298,17 @@ var accentFold = map[rune]rune{
         'Ç': 'C', 'Ñ': 'N', 'Ÿ': 'Y', 'Ý': 'Y',
 }
 
-// normNameKey — clé de comparaison des noms d'élèves (Task 91) : majuscules,
-// accents rabattus, séparateurs retirés (espaces, tabulations, tirets,
-// points, virgules, apostrophes droites et typographiques, slashes,
-// underscores — Task 91-ter). Tolère les variations de saisie
-// (« N'GUESSAN » ≙ « NGUESSAN », doubles espaces, accents manquants).
-// La clé n'est utilisée qu'à l'intérieur d'une MÊME classe et du MÊME
-// sexe (6a/6b) — jamais globalement — pour ne pas fusionner deux élèves
-// distincts.
+// normNameKey — clé de comparaison des noms d'élèves (Task 91) : majuscules
+// (insensible à la casse — « ruth oulaï » ≙ « Ruth Oulaï »), accents rabattus,
+// séparateurs retirés (espaces, tabulations, tirets, points, virgules,
+// apostrophes droites et typographiques, slashes, underscores — Task 91-ter).
+// Tolère les variations de saisie (« N'GUESSAN » ≙ « NGUESSAN », doubles
+// espaces, accents manquants).
+// Périmètre (Task 92 — « les doublons doivent être signalés et être enlevés
+// automatiquement dès que les noms sont les mêmes ») : la clé est comparée
+// dans TOUTE L'ÉCOLE (toutes classes et tous sexes confondus) — deux élèves
+// d'une même école portant le même nom sont considérés comme le même enfant.
+// Elle n'est JAMAIS comparée entre deux écoles différentes.
 func normNameKey(s string) string {
         up := strings.ToUpper(strings.TrimSpace(s))
         var b strings.Builder
@@ -475,6 +478,32 @@ func CreateStudent(w http.ResponseWriter, r *http.Request) {
                                 middleware.JSONError(w, "un élève avec ce matricule existe déjà", http.StatusConflict)
                                 return
                         }
+                }
+        }
+
+        // Task 92 — anti-doublon par nom (école entière, « les doublons doivent
+        // être signalés et être enlevés automatiquement dès que les noms sont
+        // les mêmes ») : un élève du même nom (casse/accents/séparateurs
+        // tolérés) déjà inscrit dans cette école → création refusée et
+        // signalée (409) avec l'identité de l'élève existant. Même nom =
+        // même enfant : il faut corriger/déplacer l'élève existant, pas en
+        // créer une copie.
+        type schoolStudentRow struct {
+                models.Student
+                ClassName string `gorm:"column:classname"`
+        }
+        var schoolStudents []schoolStudentRow
+        database.DB.Table("students").
+                Select("students.*, classes.name AS classname").
+                Joins("JOIN classes ON classes.id = students.class_id").
+                Where("classes.school_id = ?", cls.SchoolID).
+                Order("students.created_at ASC").
+                Scan(&schoolStudents)
+        newKey := normNameKey(req.FirstName + " " + req.LastName)
+        for _, s := range schoolStudents {
+                if normNameKey(s.FirstName+" "+s.LastName) == newKey {
+                        middleware.JSONError(w, fmt.Sprintf("doublon refusé : un élève du même nom « %s %s » est déjà inscrit dans cette école (classe %s) — même nom = même élève : modifiez ou déplacez l'élève existant au lieu d'en créer une copie", s.FirstName, s.LastName, s.ClassName), http.StatusConflict)
+                        return
                 }
         }
 
@@ -805,8 +834,31 @@ func DeleteStudent(w http.ResponseWriter, r *http.Request) {
                 return
         }
 
-        if err := database.DB.Delete(&models.Student{}, "id = ?", id).Error; err != nil {
-                middleware.JSONError(w, "erreur suppression", http.StatusInternalServerError)
+        // Task 92 — suppression en CASCADE : l'élève peut porter des notes
+        // (grades), des bulletins (report_cards), des résultats PDA
+        // (pda_results) et des moyennes de session (student_session_results)
+        // — aucune FK formelle vers students (intégrité applicative). Sans
+        // cascade, ces lignes restent orphelines pour toujours (1257 grades
+        // orphelins et 55 bulletins orphelins trouvés en base le 2026-12-17).
+        // Transaction unique : soit tout est supprimé, soit rien.
+        tx := database.DB.Begin()
+        var delErr error
+        for _, tbl := range []string{"grades", "pda_results", "report_cards", "student_session_results"} {
+                if err := tx.Exec("DELETE FROM "+tbl+" WHERE student_id = ?", id).Error; err != nil {
+                        delErr = err
+                        break
+                }
+        }
+        if delErr == nil {
+                delErr = tx.Delete(&models.Student{}, "id = ?", id).Error
+        }
+        if delErr != nil {
+                tx.Rollback()
+                middleware.JSONError(w, "erreur suppression : "+delErr.Error(), http.StatusInternalServerError)
+                return
+        }
+        if err := tx.Commit().Error; err != nil {
+                middleware.JSONError(w, "erreur commit suppression : "+err.Error(), http.StatusInternalServerError)
                 return
         }
 
@@ -867,6 +919,9 @@ type BulkImportRequest struct {
 // Merged (Task 91) : lignes absorbées par un homonyme déjà inscrit sans
 // matricule — le matricule officiel est posé SUR l'élève existant (ID
 // inchangé → notes, résultats, scolarité et décisions conservés).
+// Task 92 : dédoublonnage par NOM SEUL dans l'école entière (toutes classes
+// et sexes confondus, insensible à la casse/accents/séparateurs) — chaque
+// doublon ignoré/absorbé est signalé dans skipped[] ou merged[].
 type BulkImportResult struct {
         Created int                `json:"created"`
         Merged  []BulkImportDetail `json:"merged"`
@@ -946,8 +1001,10 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                 return
         }
         classByName := make(map[string]string, len(classes))
+        classNameByID := make(map[string]string, len(classes)) // pour les messages de fusion (Task 92)
         for _, c := range classes {
                 classByName[strings.ToUpper(strings.TrimSpace(c.Name))] = c.ID
+                classNameByID[c.ID] = c.Name
         }
 
         // Transaction pour insérer tous les élèves valides d'un coup.
@@ -981,17 +1038,24 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                 database.DB.Where("class_id IN ?", classIDs).
                         Order("created_at ASC").Find(&schoolStudents)
         }
-        noMatByCG := make(map[string][]models.Student) // candidats à l'adoption
-        anyByCG := make(map[string][]models.Student)   // garde-fou homonymes
+        // Task 92 — dédoublonnage par NOM SEUL dans l'école (« les doublons
+        // doivent être signalés et être enlevés automatiquement dès que les
+        // noms sont les mêmes ») : la clé n'est plus classe+sexe mais le nom
+        // normalisé seul — tous sexes et toutes classes confondus.
+        noMatByName := make(map[string][]models.Student) // candidats à l'adoption (sans matricule)
+        matByName := make(map[string][]models.Student)   // élèves déjà matriculés (doublon refusé)
+        anyByName := make(map[string][]models.Student)   // tous (garde-fou anti 3e copie)
         for _, s := range schoolStudents {
-                k := s.ClassID + "|" + s.Gender
-                anyByCG[k] = append(anyByCG[k], s)
+                k := normNameKey(s.FirstName + " " + s.LastName)
+                anyByName[k] = append(anyByName[k], s)
                 if s.Matricule == nil || strings.TrimSpace(*s.Matricule) == "" {
-                        noMatByCG[k] = append(noMatByCG[k], s)
+                        noMatByName[k] = append(noMatByName[k], s)
+                } else {
+                        matByName[k] = append(matByName[k], s)
                 }
         }
         adoptedIDs := make(map[string]bool) // élèves déjà absorbés dans cet import
-        nameKeys := make(map[string]bool)   // clés nom créées/adoptées dans cet import
+        nameKeys := make(map[string]int)    // noms occupés dans cet import → ligne d'origine
 
         // Deux passes : 1) lignes AVEC matricule d'abord (elles « gagnent » —
         // création OU adoption d'un homonyme sans matricule), 2) lignes SANS
@@ -1124,14 +1188,37 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                         birthYearPtr = &v
                 }
 
-                // 6) Fusion / garde-fou homonymes (Task 91) puis insertion.
-                cgKey := classID + "|" + gender
+                // 6) Fusion / garde-fou homonymes (Task 91 ; périmètre ÉCOLE
+                // entière — Task 92 : nom seul, toutes classes/sexes) puis
+                // insertion.
                 fullName := normNameKey(firstName + " " + lastName)
-                nameKey := cgKey + "|" + fullName
 
                 if matricule != nil {
+                        // 6a-0) Doublon INTRA-FICHIER : une ligne précédente de
+                        // ce même fichier a déjà créé/fusionné ce nom (même nom
+                        // = même élève) → la ligne est ignorée et signalée.
+                        if prevRow, seen := nameKeys[fullName]; seen {
+                                result.Skipped = append(result.Skipped, BulkImportDetail{
+                                        Row: row, Matricule: *matricule,
+                                        Reason: fmt.Sprintf("doublon : le nom « %s %s » figure déjà à la ligne %d du fichier — même nom = même élève, ligne ignorée", firstName, lastName, prevRow),
+                                })
+                                continue
+                        }
+                        // 6a-1) Doublon déjà MATRICULÉ en base (autre matricule,
+                        // même nom normalisé — casse/séparateurs tolérés) : deux
+                        // matricules officiels pour le même nom dans la même
+                        // école = saisie double ; la ligne est ignorée et
+                        // signalée (l'élève déjà inscrit fait foi).
+                        if len(matByName[fullName]) > 0 {
+                                ex := matByName[fullName][0]
+                                result.Skipped = append(result.Skipped, BulkImportDetail{
+                                        Row: row, Matricule: *matricule,
+                                        Reason: fmt.Sprintf("doublon : « %s %s » (matricule %s, classe %s) est déjà inscrit dans l'école — même nom = même élève, ligne ignorée", ex.FirstName, ex.LastName, ptrToStr(ex.Matricule), classNameByID[ex.ClassID]),
+                                })
+                                continue
+                        }
                         // 6a) ADOPTION : un homonyme SANS matricule existe déjà
-                        // dans cette classe (même sexe, même nom normalisé) →
+                        // dans l'école (toutes classes et sexes confondus) →
                         // le matricule officiel du fichier est posé SUR l'élève
                         // existant, EN PLACE (ID inchangé → ses notes, ses
                         // résultats de session, sa scolarité et sa décision du
@@ -1139,8 +1226,8 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                         // complété depuis le fichier. Le doublon « s'efface »
                         // sans suppression ni transfert de notes.
                         var adopted *models.Student
-                        for idx := range noMatByCG[cgKey] {
-                                cand := &noMatByCG[cgKey][idx]
+                        for idx := range noMatByName[fullName] {
+                                cand := &noMatByName[fullName][idx]
                                 if adoptedIDs[cand.ID] {
                                         continue // déjà absorbé par une ligne précédente
                                 }
@@ -1196,10 +1283,15 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                                         continue
                                 }
                                 adoptedIDs[adopted.ID] = true
-                                nameKeys[nameKey] = true
+                                nameKeys[fullName] = row
+                                exClass := classNameByID[adopted.ClassID]
+                                fusionMsg := fmt.Sprintf("fusion : homonyme déjà inscrit sans matricule dans %s — matricule posé sur l'élève existant, notes et dossier conservés", exClass)
+                                if exClass != strings.TrimSpace(in.ClassName) {
+                                        fusionMsg = fmt.Sprintf("fusion : homonyme déjà inscrit sans matricule en %s (ligne déclarée en %s) — matricule posé sur l'élève existant, notes et dossier conservés ; classe de l'élève existant conservée — vérifiez son affectation", exClass, strings.TrimSpace(in.ClassName))
+                                }
                                 result.Merged = append(result.Merged, BulkImportDetail{
                                         Row: row, Matricule: *matricule,
-                                        Reason: fmt.Sprintf("fusion : homonyme déjà inscrit sans matricule dans %s — matricule posé sur l'élève existant, notes et dossier conservés", in.ClassName),
+                                        Reason: fusionMsg,
                                 })
 
                                 // 6a-bis) ABSORPTION DES AUTRES DOUBLONS (Task 91-ter
@@ -1213,8 +1305,8 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                                 // moyennes de session (cache recalculable au boot
                                 // depuis les grades) sont supprimées, puis la ligne
                                 // est supprimée. Une entrée merged[] par absorption.
-                                for idx := range noMatByCG[cgKey] {
-                                        dup := &noMatByCG[cgKey][idx]
+                                for idx := range noMatByName[fullName] {
+                                        dup := &noMatByName[fullName][idx]
                                         if adoptedIDs[dup.ID] || dup.ID == adopted.ID {
                                                 continue
                                         }
@@ -1275,29 +1367,28 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                                         adoptedIDs[dup.ID] = true
                                         result.Merged = append(result.Merged, BulkImportDetail{
                                                 Row: row, Matricule: *matricule,
-                                                Reason: fmt.Sprintf("doublon sans matricule absorbé : un homonyme supplémentaire (%s %s) existait dans %s — ses notes ont été rattachées à l'élève matriculé", dup.FirstName, dup.LastName, in.ClassName),
+                                                Reason: fmt.Sprintf("doublon sans matricule absorbé : un homonyme supplémentaire (%s %s) existait en %s — ses notes ont été rattachées à l'élève matriculé", dup.FirstName, dup.LastName, classNameByID[dup.ClassID]),
                                         })
                                 }
                                 continue
                         }
                 } else {
-                        // 6b) Ligne SANS matricule : « s'efface » si un homonyme
-                        // existe déjà dans la classe (élève avec matricule OU
-                        // sans, déjà en base OU créé/absorbé plus haut dans ce
-                        // fichier) — pas de troisième copie.
-                        dup := nameKeys[nameKey]
-                        if !dup {
-                                for idx := range anyByCG[cgKey] {
-                                        if normNameKey(anyByCG[cgKey][idx].FirstName+" "+anyByCG[cgKey][idx].LastName) == fullName {
-                                                dup = true
-                                                break
-                                        }
-                                }
-                        }
-                        if dup {
+                        // 6b) Ligne SANS matricule : « s'efface » si un élève du
+                        // même nom existe déjà dans l'ÉCOLE (toutes classes et
+                        // sexes confondus — Task 92), déjà en base OU créé/
+                        // absorbé plus haut dans ce fichier — pas de copie.
+                        if prevRow, seen := nameKeys[fullName]; seen {
                                 result.Skipped = append(result.Skipped, BulkImportDetail{
                                         Row: row,
-                                        Reason: "doublon sans matricule : un homonyme du même nom et du même sexe existe déjà dans cette classe — ligne ignorée (l'élève déjà inscrit fait foi, ses notes sont conservées)",
+                                        Reason: fmt.Sprintf("doublon sans matricule : le nom « %s %s » figure déjà à la ligne %d du fichier — ligne ignorée (l'élève déjà inscrit fait foi)", firstName, lastName, prevRow),
+                                })
+                                continue
+                        }
+                        if len(anyByName[fullName]) > 0 {
+                                ex := anyByName[fullName][0]
+                                result.Skipped = append(result.Skipped, BulkImportDetail{
+                                        Row: row,
+                                        Reason: fmt.Sprintf("doublon sans matricule : un élève du même nom (%s %s, classe %s) est déjà inscrit dans l'école — ligne ignorée (l'élève déjà inscrit fait foi, ses notes sont conservées)", ex.FirstName, ex.LastName, classNameByID[ex.ClassID]),
                                 })
                                 continue
                         }
@@ -1329,7 +1420,7 @@ func BulkCreateStudents(w http.ResponseWriter, r *http.Request) {
                         continue
                 }
                 result.Created++
-                nameKeys[nameKey] = true // bloque les lignes sans matricule homonymes de ce fichier
+                nameKeys[fullName] = row // bloque les lignes suivantes portant le même nom (école entière — Task 92)
         }
 
         if err := tx.Commit().Error; err != nil {
