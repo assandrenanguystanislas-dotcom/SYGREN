@@ -41,6 +41,7 @@ import type {
   Grade,
 } from "@/lib/types";
 import { parseLevels, subjectCoefficient } from "@/lib/types";
+import { orderSubjectsForClass } from "@/lib/subject-order";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -326,9 +327,21 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
   }, [classFilter, classById, classes]);
   const className = selectedClass?.name ?? "";
   const allSubjects = subjectsData?.subjects ?? [];
-  const subjects = className
-    ? allSubjects.filter((s) => parseLevels(s.levels).includes(className as never))
-    : allSubjects;
+  // Task 96 — ORDRE DE SAISIE PÉDAGOGIQUE des matières par classe (demande
+  // utilisateur : « CM2 = Exploitation de Texte, Éveil au Milieu, Dictée,
+  // Mathématiques, EPS ; CE1 et CE2 = Exploitation de Texte, Éveil au
+  // Milieu, Dictée, Mathématiques ; CP1 et CP2 = Copie, Écriture, Dictée,
+  // Expression écrite, Mathématiques, Dessin, EDHC, Lecture, Poésie/Chant »).
+  // La liste venant du backend est alphabétique (name ASC) — on la réordonne
+  // selon la liste canonique du niveau (lib/subject-order.ts) ; matières
+  // inconnues conservées en fin de liste. En-tête, cellules de notes,
+  // compteur de saisie et légende parcourent tous ce même tableau `subjects`.
+  const subjects = orderSubjectsForClass(
+    className
+      ? allSubjects.filter((s) => parseLevels(s.levels).includes(className as never))
+      : allSubjects,
+    className,
+  );
 
   // === Compteur de saisie EN DIRECT (demande utilisateur : « la moyenne au
   // fur et à mesure que les notes sont saisies ») — notes effectives (en

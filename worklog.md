@@ -5676,3 +5676,23 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 - go build/vet/test 0 erreur ; tsc --noEmit 0 erreur ; next build OK.
 - Rendu documents vérifié (fixtures PROD réelles capturées via un compte conseiller temporaire, puis supprimé) : HTML conseiller — titre « SYNTHÈSE GLOBALE DES COMPOSITIONS DU SECTEUR DE TOUPAH — CP1 AU CM1 », en-tête avec ligne SECTEUR PÉDAGOGIQUE DE TOUPAH, bande « SECTEUR PÉDAGOGIQUE DE TOUPAH — INSPECTION DE IEP DABOU 1 — DREN … », « TOTAL SECTEUR TOUPAH » ; Excel relu par exceljs — mêmes chaînes, TOTAL GÉNÉRAL cohérent (5 écoles / 582 inscrits) ; document admin inchangé (aucun sector_name → chaînes historiques).
 - Aucune modification de schéma → rien à synchroniser sur Neon.
+
+## Task 96 — 2026-12-18 — Saisie des notes : ORDRE PÉDAGOGIQUE des matières par classe
+
+**Demande** : « dans le module évaluation, saisie des notes, l'ordre de saisie des notes des classes est le suivant : CM2 = Exploitation de Texte, Éveil au Milieu, Dictée, Mathématiques, EPS ; CE1 et CE2 = Exploitation de Texte, Éveil au Milieu, Dictée, Mathématiques ; CP1 et CP2 = Copie, Écriture, Dictée, Expression écrite, Mathématiques, Dessin, EDHC, Lecture, Poésie/Chant ».
+
+### État des lieux (avant modifications)
+- La liste des matières arrive du backend TRIÉE ALPHABÉTIQUEMENT (`ListSubjects` : `Order("name ASC")`) et la grille de saisie (grades-view) la filtrait par classe SANS re-tri → colonnes dans un ordre sans logique pédagogique (« Copie, Dessin, Dictée, EDHC, EPS, Ecriture… »).
+- Matières réelles en base (12) : Copie/Dessin/Dictée/EDHC/Ecriture/Expression Ecrites/Lecture/Mathématiques (CP), Etude du Milieu/Exploitation de Texte (CE,CM), EPS (CM2), Poesie & Chant (CP1,CP2) — libellés SANS accent en tête (« Ecriture », « Expression Ecrites »), EPS uniquement en CM2.
+- CM1 non cité dans la demande : il partage les MÊMES matières que CE1/CE2 (EPS n'existe qu'en CM2) → il suit naturellement l'ordre CE/CM.
+
+### Changements
+- **Nouveau `frontend/src/lib/subject-order.ts`** : listes canoniques `SUBJECT_ORDER_CP` (Copie, Ecriture, Dictée, Expression Ecrites, Mathématiques, Dessin, EDHC, Lecture, Poesie & Chant) et `SUBJECT_ORDER_CE_CM` (Exploitation de Texte, Etude du Milieu, Dictée, Mathématiques, EPS) ; `normalizeSubjectName` (majuscules, accents NFD retirés, hors alphanumériques — « Poesie & Chant » ≡ « POESIE/CHANT », « Dictée » ≡ « DICTEE ») ; alias pédagogiques (« Éveil au Milieu » = Etude du Milieu, « Expression écrite » = Expression Ecrites) ; `orderSubjectsForClass(subjects, className)` — CP1/CP2 → ordre CP, CE1/CE2/CM1/CM2 → ordre CE/CM, tri STABLE : les matières HORS liste canonique (création future d'admin, renommage) passent en FIN de liste dans leur ordre d'entrée, aucune matière jamais masquée ; classe hors périmètre (6ème…) → liste inchangée (comportement historique).
+- **grades-view.tsx** : la liste filtrée par classe passe maintenant par `orderSubjectsForClass(...)` — en-tête de colonnes, cellules de saisie, colonne Total/Moyenne, compteur « X / Y saisies » et légende parcourent tous le MÊME tableau `subjects` → ordre cohérent partout dans la grille, aucun autre changement.
+- **Portée limitée à la SAISIE** (demande explicite) : relevés, bulletins A5, détail élève, synthèses conservent leur ordre alphabétique backend — aucune régression sur des documents validés.
+- **Nouveau test `tests/subject-order.test.ts`** (bun) : 12 matières RÉELLES de Neon × 6 classes — CP1/CP2 = les 9 matières CP dans l'ordre exact, CE1/CE2/CM1 = Exploitation/Etude/Dictée/Mathématiques, CM2 = …+ EPS en dernier, matière inconnue « Arts Plastiques » → fin de liste sans perte, classe hors périmètre → inchangée, 7 cas de normalisation (accents, &, /, alias Éveil).
+
+### Vérifications
+- bun tests/subject-order.test.ts → TOUS LES TESTS PASSENT (10 contrôles).
+- tsc --noEmit 0 erreur ; next build OK.
+- Aucune modification backend ni de schéma → rien à synchroniser sur Neon ; aucun impact sur les calculs (l'ordre ne touche que l'affichage des colonnes, les formules parcourent la liste sans hypothèse d'ordre).
