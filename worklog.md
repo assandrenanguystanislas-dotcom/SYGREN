@@ -5696,3 +5696,4 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 - bun tests/subject-order.test.ts → TOUS LES TESTS PASSENT (10 contrôles).
 - tsc --noEmit 0 erreur ; next build OK.
 - Aucune modification backend ni de schéma → rien à synchroniser sur Neon ; aucun impact sur les calculs (l'ordre ne touche que l'affichage des colonnes, les formules parcourent la liste sans hypothèse d'ordre).
+- Déploiement : push a41b87d (auteur assandrenanguystanislas) — Vercel a redéployé immédiatement (nouveau chunk 2nm1kctkkmbi_.js contenant les 3 listes canoniques, vérifié au contenu) ; Render n'a PAS déclenché de nouveau deploy (commit 100 % frontend/tests/worklog — `git diff 05914f0..a41b87d` ne touche AUCUN fichier backend, le service LIVE 05914f0 est donc déjà au code backend exact du HEAD ; /api/health 200).
