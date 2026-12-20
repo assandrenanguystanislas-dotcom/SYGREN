@@ -5697,3 +5697,26 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 - tsc --noEmit 0 erreur ; next build OK.
 - Aucune modification backend ni de schéma → rien à synchroniser sur Neon ; aucun impact sur les calculs (l'ordre ne touche que l'affichage des colonnes, les formules parcourent la liste sans hypothèse d'ordre).
 - Déploiement : push a41b87d (auteur assandrenanguystanislas) — Vercel a redéployé immédiatement (nouveau chunk 2nm1kctkkmbi_.js contenant les 3 listes canoniques, vérifié au contenu) ; Render n'a PAS déclenché de nouveau deploy (commit 100 % frontend/tests/worklog — `git diff 05914f0..a41b87d` ne touche AUCUN fichier backend, le service LIVE 05914f0 est donc déjà au code backend exact du HEAD ; /api/health 200).
+
+## Task 97 — 2026-12-20 — Anti-doublon par nom : périmètre CLASSE (les homonymes de classes différentes sont des élèves légitimes)
+
+**Demande** : « le problème concerne uniquement la classe concernée car si cela dans toute l'école il y aura un problème du moment où des élèves peuvent avoir le même nom mais ne pas appartenir à la même classe. Accepter les doublons provenant de la classe concernée » — la règle Task 92 (nom seul dans l'ÉCOLE ENTIÈRE) est ramenée au périmètre CLASSE : même nom + même classe = doublon traité ; même nom + classes différentes = DEUX élèves légitimes, acceptés sans fusion ni signalement.
+
+### État des lieux (avant)
+- Task 92 avait élargi le dédoublonnage par nom normalisé SEUL à toute l'école : import (intra-fichier 6a-0, matriculé en base 6a-1, adoption cross-class 6a, absorption 6a-bis, garde-fou 6b) et saisie manuelle (409) — or des homonymes légitimes (cousins…) de classes différentes étaient ignorés/absorbés/refusés à tort.
+
+### Changements (backend/handlers/students.go)
+- Nouvelle clé de dédoublonnage `dupKey{nomNormalisé, classID}` sur les trois cartes d'homonymes (noMatByName candidats à l'adoption, matByName doublon refusé, anyByName garde-fou) ET sur nameKeys (intra-fichier) — tous les mécanismes Task 91/91-ter/92 sont conservés mais désormais CONFINÉS À LA CLASSE : 6a-0 doublon intra-fichier (même classe), 6a-1 doublon déjà matriculé (même classe — un matriculé d'une autre classe n'est plus un doublon), 6a ADOPTION du sans-matricule (même classe uniquement — la branche cross-class « classe de l'élève existant conservée » disparaît), 6a-bis absorption multiple (même classe), 6b lignes sans matricule (même classe), création → nameKeys (même classe) ;
+- **CreateStudent** : le 409 ne frappe que si un homonyme existe DANS LA MÊME CLASSE (message « …déjà inscrit dans cette classe — même nom + même classe = même élève ») — un homonyme d'une autre classe est créé normalement ;
+- Messages adaptés (« dans la classe X » au lieu de « dans l'école ») ; docstrings normNameKey/BulkImportResult mises à jour (Task 97) ;
+- **Frontend** (import-students-dialog) : texte d'explication de la règle dans l'aperçu — « Anti-doublon par nom DANS LA MÊME CLASSE … Les élèves du même nom inscrits dans des classes différentes sont conservés (homonymes légitimes) ».
+
+### Données — absorptions inter-classes déjà exécutées par la Task 92 (NON restaurables automatiquement)
+- La réconciliation Task 92 (16-17 déc.) avait résolu 14 groupes inter-classes par la règle école (survivant = matriculé, puis le plus de notes, puis le plus ancien ; notes réassignées puis doublon supprimé) ;
+- **Recherche d'une restauration** : backup scripts/backup_92_noms.json PERDU (recyclage du sandbox) ; PITR Neon impossible (history_retention 6 h pour ~82 h écoulées) ; **aucune trace structurelle en base** — découverte : les sessions sont par ÉCOLE (evaluation_sessions.class_id NULL, school_id renseigné — « 1 session par école »), une note réassignée est donc indistinguishable d'une note propre du survivant, et les UPDATE SQL bruts ne touchent pas grades.updated_at — audit structurant (notes hors classe de l'élève) : 0 ligne, prémisses invalidées ;
+- Cas DOCUMENTÉS par les worklogs 91-ter/92 (seules traces fiables) : ABDOULDRAMANE KONE (BADIA 1 — l'élève CE2 matriculé 28032349V porte aujourd'hui 8 notes venues de l'homonyme CM1 supprimé — cohérent 0→8), Yaya KONE (PEPINIERE 2, CP1 25 notes vs CM1 12 notes — l'élève CM1 n'est plus présent aujourd'hui), Boukary Sawadogo (TOUPAH 1, CM2/CE1 — le CM2 sans matricule porte 4 notes), Moïse ESSIAGNE (VIEIL OUSROU, CE2/CM1 — le CM1 porte 4 notes), Bassiratou Ouedraogo (EPV HEVEA, MS/CM1 — le CM1 porte 4 notes) ;
+- **Décision** : AUCUNE chirurgie de données automatique (les notes portées par les survivants ne sont pas dissociables avec certitude) — la voie de rétablissement est le RÉ-IMPORT des fichiers des écoles : avec la règle corrigée, les homonymes inter-classes sont désormais CRÉÉS (plus ignorés) ; toute reconstruction manuelle (recréer l'élève dans sa classe puis re-saisir/re-rattacher ses notes) reste à la main des écoles sur décision de l'utilisateur.
+
+### Vérifications
+- go build/vet/test 0 erreur (tests normMatricule/normNameKey inchangés et PASS) ; tsc --noEmit 0 erreur ; next build OK ;
+- Aucune modification de schéma → rien à synchroniser sur Neon ; aucun changement de calcul (le dédoublonnage ne touche que l'import et la création manuelle).

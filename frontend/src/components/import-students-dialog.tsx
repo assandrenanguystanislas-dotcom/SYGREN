@@ -497,13 +497,14 @@ export function ImportStudentsDialog({ open, onOpenChange, schoolId, onImported,
               </div>
               <p className="text-xs text-gray-500 mt-1">
                 Les lignes en erreur (genre invalide, classe introuvable) seront signalées
-                par le backend dans <code>failed[]</code>. Anti-doublon par nom (école entière,
-                majuscules/minuscules et accents tolérés) : dès qu&apos;un même nom figure deux fois
-                — dans le fichier ou déjà en base — la copie est ignorée et signalée dans{" "}
-                <code>skipped[]</code> ; si l&apos;élève déjà inscrit n&apos;a pas de matricule, le
-                matricule officiel est posé sur lui (toutes classes et sexes confondus) et il
-                garde toutes ses notes, sa scolarité et sa décision du conseil — compté dans{" "}
-                <code>merged[]</code>.
+                par le backend dans <code>failed[]</code>. Anti-doublon par nom DANS LA
+                MÊME CLASSE (majuscules/minuscules et accents tolérés) : dès qu&apos;un même
+                nom figure deux fois pour une même classe — dans le fichier ou déjà en base
+                — la copie est ignorée et signalée dans <code>skipped[]</code> ; si
+                l&apos;élève déjà inscrit n&apos;a pas de matricule, le matricule officiel est
+                posé sur lui et il garde toutes ses notes, sa scolarité et sa décision du
+                conseil — compté dans <code>merged[]</code>. Les élèves du même nom inscrits
+                dans des classes différentes sont conservés (homonymes légitimes).
               </p>
             </div>
           )}
