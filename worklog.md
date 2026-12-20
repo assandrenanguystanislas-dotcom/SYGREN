@@ -5720,3 +5720,25 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 ### Vérifications
 - go build/vet/test 0 erreur (tests normMatricule/normNameKey inchangés et PASS) ; tsc --noEmit 0 erreur ; next build OK ;
 - Aucune modification de schéma → rien à synchroniser sur Neon ; aucun changement de calcul (le dédoublonnage ne touche que l'import et la création manuelle).
+
+## Task 98 — 2026-12-21 — Fichier CM2 : Total et C1 (moyenne) VISIBLES dans l'Excel du centre téléchargé
+
+**Demande** : « dans le module résultats, dans le fichier CM2, lors du téléchargement du fichier centre, le total et la moyenne n'apparaissent pas — ce qui n'est pas normal ».
+
+### Diagnostic (reproduction locale complète)
+- Le FICHIER CM2 (module Résultats → onglet « Fichiers CM2 », groupement PAR CENTRE DE COMPOSITION) est correct partout ailleurs : écran (valeurs serveur), document imprimable /cm2-file-doc (Word/PDF — valeurs serveur st.total/st.c1), API GET /api/cm2/files/{year}/{number} (cm2TotalC1 : Total = Σ dès 1 note, C1 = Σ/8,5 dès les 4 notes — vérifié sur données de prod).
+- Le BUG vivait UNIQUEMENT dans l'export Excel par centre (lib/cm2-export.ts) : Total (col. L) et C1 (col. M) étaient écrits comme FORMULES (=IF(COUNT(H:K)=0,"",SUM(...)) / =IF(COUNT(...)=4,SUM(...)/8.5,"")) SANS valeur calculée. exceljs ne cache pas le résultat et n'écrit pas de calcPr : LibreOffice (recalcul xlsx à l'ouverture DÉSACTIVÉ par défaut), Excel mobile, WPS et tous les aperçus affichaient la formule brute ou une cellule VIDE — « le total et la moyenne n'apparaissent pas ». Reproduit localement : conversion LibreOffice du .xlsx téléchargé → colonnes Total/C1 montrant les formules brutes au lieu des valeurs.
+
+### Changements (frontend/lib/cm2-export.ts — exportCm2CentreExcel / writeStudentRow)
+- Chaque formule est désormais écrite avec sa VALEUR EN CACHE : cell.value = { formula, result } où result = st.total ?? "" / st.c1 ?? "" (le payload serveur porte déjà les mêmes sémantiques que les formules). Les colonnes Total et C1 s'affichent IMMÉDIATEMENT dans tous les lecteurs, les formules restent vivantes dans Excel (édition/recalcul inchangés).
+- wb.calcProperties.fullCalcOnLoad = true : recalcul forcé à l'ouverture — Excel et LibreOffice rafraîchissent les formules à l'ouverture du fichier (belts & braces, cohérence garantie même après une édition externe).
+- exceljs omet le cache quand result = "" (sémantiquement correct : cellule réellement vide quand la règle « Total dès 1 note / C1 dès les 4 notes » le veut) — comportement documenté dans le test.
+
+### Test de non-régression (tests/cm2-export-cache.test.ts — bun)
+- Exécution RÉELLE de exportCm2CentreExcel (saveBlob intercepté via URL.createObjectURL) sur une fixture à 3 cas serveur : 4 notes (Total 92, C1 10,82), 2 notes (Total 36, C1 vide — règle des 4 notes), 0 note (Total et C1 vides).
+- 22 contrôles : entête 13 colonnes (Total/C1 en position 12/13), formule live par cellule, valeurs en cache EXACTEMENT égales aux valeurs serveur, cache vide-sémantique pour les règles non remplies, <calcPr fullCalcOnLoad="1"/> vérifié dans xl/workbook.xml (lecteur ZIP minimal inflateRaw), formules inchangées par rapport au design validé — TOUS LES TESTS PASSENT.
+
+### Vérifications
+- bun tests/cm2-export-cache.test.ts + tests/subject-order.test.ts : 0 erreur ; go vet + go test ./handlers/ (count=1) : 0 erreur (suite cm2_grouping_test.go toujours verte) ; tsc --noEmit 0 erreur ; next build OK.
+- Rendu final vérifié VISUELLEMENT : le .xlsx généré par l'UI (téléchargement réel via la vue Fichiers CM2, centre sélectionné) converti par LibreOffice → Total 92/78/122/51/124/127 et C1 10,82/9,18/14,35/6,00/14,59/14,94 affichés en valeurs.
+- Aucune modification backend ni de schéma → rien à synchroniser sur Neon ; aucun changement de calcul (Total/C1 serveur inchangés — seul l'EMBALLAGE Excel gagne son cache).

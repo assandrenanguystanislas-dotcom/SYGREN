@@ -87,6 +87,14 @@ export async function exportCm2CentreExcel(
   const { Workbook } = await import("exceljs");
   const wb = new Workbook();
   wb.creator = "SYGREN";
+  // Task 98 — RECALCUL FORCÉ À L'OUVERTURE : sans ce drapeau, les lecteurs
+  // qui ne recalculent pas à l'ouverture (LibreOffice par défaut, Excel
+  // mobile, aperçus) affichent les cellules de formules VIDES ou la formule
+  // brute — le « Total » et le « C1 » (moyenne) semblaient absents du
+  // fichier centre téléchargé. Combiné aux valeurs en cache écrites pour
+  // chaque formule (writeStudentRow), le fichier est lisible PARTOUT
+  // immédiatement, tout en restant vivant dans Excel.
+  wb.calcProperties.fullCalcOnLoad = true;
   const ws = wb.addWorksheet("CM2", {
     views: [{ state: "frozen", ySplit: 4, zoomScale: 85, showGridLines: false }],
     pageSetup: {
@@ -208,15 +216,31 @@ function writeStudentRow(
     c.alignment = { horizontal: "center", vertical: "middle" };
   });
 
-  // Total (L) : somme dès qu'au moins une note est saisie
+  // Total (L) et C1 (M) : formules LIVE (somme dès 1 note ; Σ / 8,5 dès
+  // les 4 notes — mêmes règles que le serveur cm2TotalC1) écrites avec
+  // leur VALEUR EN CACHE (résultat calculé par le serveur, déjà dans le
+  // payload st.total / st.c1). Task 98 — correctif « le total et la
+  // moyenne n'apparaissent pas lors du téléchargement du fichier centre » :
+  // exceljs écrivait la formule SANS valeur calculée — LibreOffice (pas de
+  // recalcul xlsx à l'ouverture par défaut), Excel mobile, WPS et tous les
+  // aperçus affichaient alors la formule brute ou une cellule VIDE. Le
+  // couple { formula, result } + fullCalcOnLoad garantit l'affichage
+  // immédiat partout, les formules restant éditables/recalculables dans
+  // Excel comme avant.
   const total = ws.getCell(r, 12);
-  total.value = `=IF(COUNT(H${r}:K${r})=0,"",SUM(H${r}:K${r}))`;
+  total.value = {
+    formula: `IF(COUNT(H${r}:K${r})=0,"",SUM(H${r}:K${r}))`,
+    result: st.total ?? "",
+  };
   total.font = font(10, true);
   total.border = BOX;
   total.alignment = { horizontal: "center", vertical: "middle" };
-  // C1 (M) : Σ / 8,5 dès que les 4 notes sont saisies
+  // C1 (M) : Σ / 8,5 dès que les 4 notes sont saisies (cache serveur idem)
   const c1 = ws.getCell(r, 13);
-  c1.value = `=IF(COUNT(H${r}:K${r})=4,SUM(H${r}:K${r})/8.5,"")`;
+  c1.value = {
+    formula: `IF(COUNT(H${r}:K${r})=4,SUM(H${r}:K${r})/8.5,"")`,
+    result: st.c1 ?? "",
+  };
   c1.font = font(10, true);
   c1.border = BOX;
   c1.alignment = { horizontal: "center", vertical: "middle" };
