@@ -24,6 +24,7 @@ import {
   FileDown,
   Eye,
   Building2,
+  Archive,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -121,6 +122,11 @@ function ResultsRankingView() {
     needsSchoolSelect ? "" : (user?.school_id ?? ""),
   );
   const [classFilter, setClassFilter] = useState<string>("all");
+  // « Revoir les archives » : quand actif, les sessions ARCHIVÉES de l'école
+  // sont fusionnées dans la liste (consultation + réimpression des documents
+  // — classement, synthèse, relevés, bulletins). Les écritures restent
+  // bloquées côté backend (statut terminal).
+  const [showArchived, setShowArchived] = useState(false);
 
   // hasSchoolSelected : true si une école est choisie (admin/inspector) ou si
   // director/teacher ont toujours leur école (RBAC implicite)
@@ -146,7 +152,32 @@ function ResultsRankingView() {
     enabled: hasSchoolSelected,
   });
 
-  const sessions = sessionsData?.sessions ?? [];
+  // Sessions archivées : requête DÉDIÉE, envoyée seulement quand le bouton
+  // « Revoir les archives » est actif (0 requête supplémentaire sinon —
+  // comportement historique strictement inchangé quand le bouton est off).
+  const { data: archivedData } = useQuery({
+    queryKey: ["sessions", "results-view-archived", schoolFilter],
+    queryFn: () =>
+      sessionsApi.list(
+        hasSchoolSelected
+          ? { school_id: schoolFilter, view: "archived" }
+          : undefined,
+      ),
+    enabled: hasSchoolSelected && showArchived,
+  });
+  const archivedCount = showArchived ? (archivedData?.sessions?.length ?? 0) : 0;
+
+  // Fusion actives + archivées (tri antéchronologique : année puis mois).
+  // Le flux actif garde son queryKey d'origine — quand showArchived est
+  // false, `sessions` est STRICTEMENT identique à l'ancien comportement.
+  const sessions = useMemo(() => {
+    const base = sessionsData?.sessions ?? [];
+    const arch = showArchived ? (archivedData?.sessions ?? []) : [];
+    if (arch.length === 0) return base;
+    const merged = [...base, ...arch];
+    merged.sort((a, b) => b.year - a.year || b.month - a.month);
+    return merged;
+  }, [sessionsData, archivedData, showArchived]);
   const schools = schoolsData?.schools ?? [];
 
   // Cascade stricte : PAS d'auto-sélection de session.
@@ -447,6 +478,39 @@ function ResultsRankingView() {
               </Select>
             </div>
 
+            {/* Revoir les archives — sessions archivées de l'école choisie.
+                Off par défaut : aucun changement de comportement tant que
+                l'utilisateur n'active pas le bouton. */}
+            <div className="space-y-1.5 min-w-[150px] flex-1 max-w-[220px] min-w-0">
+              <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                <Archive className="w-3 h-3" /> Archives
+              </label>
+              <Button
+                variant={showArchived ? "default" : "outline"}
+                className="w-full"
+                disabled={!hasSchoolSelected}
+                onClick={() => {
+                  const next = !showArchived;
+                  setShowArchived(next);
+                  // En désactivant : si la session affichée est une archive,
+                  // on la déselectionne (les documents restent consultables
+                  // via une session active).
+                  if (!next && selectedSession?.status === "archived") {
+                    setSelectedSessionId(undefined);
+                    setClassFilter("all");
+                  }
+                }}
+              >
+                <Archive className="w-4 h-4 mr-1.5" />
+                {showArchived ? "Masquer les archives" : "Revoir les archives"}
+                {showArchived && archivedCount > 0 && (
+                  <Badge variant="secondary" className="ml-1.5 h-4 px-1 text-[10px]">
+                    {archivedCount}
+                  </Badge>
+                )}
+              </Button>
+            </div>
+
             {/* Filtre Classe (désactivé tant que pas de session / pas de résultats) */}
             <div className="space-y-1.5 min-w-[140px] flex-1 max-w-[180px] min-w-0">
               <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
@@ -483,6 +547,21 @@ function ResultsRankingView() {
           )}
         </CardContent>
       </Card>
+
+      {/* Session archivée sélectionnée : bandeau lecture seule — les documents
+          (classement, synthèse, relevés, bulletins) restent consultables et
+          réimprimables ; les écritures sont bloquées par le statut terminal. */}
+      {selectedSession?.status === "archived" && (
+        <div className="flex items-start gap-2 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-xs text-zinc-700">
+          <Archive className="mt-0.5 w-3.5 h-3.5 shrink-0" />
+          <span>
+            Session archivée — {monthLabel(selectedSession.month)} {selectedSession.year}.
+            Consultation en lecture seule : le classement, la synthèse, le relevé de
+            notes et les bulletins peuvent être revus et réimprimés ci-dessous ; les
+            notes ne sont plus modifiables.
+          </span>
+        </div>
+      )}
 
       {/* === États vides de la cascade stricte === */}
       {waitingForSchool ? (
@@ -900,7 +979,7 @@ function ErrorState({ message }: { message: string }) {
 //   et par matière ; compositions dérivées du module Notes) — boutons
 //   « Plan IEPP (centres) » et « Document officiel ».
 // « Suivi pluriannuel » : matrice élève × évaluations — niveau d'étude de
-//   chaque élève dans les 3 matières désignées, évaluation après évaluation.
+//   chaque élève dans les 4 matières désignées, évaluation après évaluation.
 // « Fin d'année » : document officiel « RESULTATS DE FIN D'ANNEE » — âge,
 //   scolarités, moyennes (compositions / composition de passage / annuelle),
 //   décision du conseil des maîtres + tableau récapitulatif G/F/T.

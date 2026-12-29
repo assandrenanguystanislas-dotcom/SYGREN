@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   FileText,
@@ -11,6 +11,7 @@ import {
   AlertCircle,
   Users,
   School as SchoolIcon,
+  Archive,
 } from "lucide-react";
 
 import { sessionsApi, computationApi, schoolsApi, reportsApi } from "@/lib/api";
@@ -94,6 +95,10 @@ export function BulletinsView() {
   // Classe cible pour l'impression : "all" = TOUTES les classes (défaut,
   // comportement historique), sinon l'ID d'une classe précise.
   const [classFilter, setClassFilter] = useState<string>("all");
+  // « Revoir les archives » : les sessions ARCHIVÉES de l'école sont
+  // fusionnées dans la liste — relevés de notes et bulletins A5 peuvent
+  // être revus et réimprimés (impression verrouillée comme d'habitude).
+  const [showArchived, setShowArchived] = useState(false);
   const hasSchoolSelected = schoolFilter !== "" && schoolFilter !== "all";
 
   // Charger les écoles (admin/inspector seulement)
@@ -113,7 +118,30 @@ export function BulletinsView() {
     enabled: hasSchoolSelected,
   });
 
-  const sessions = sessionsData?.sessions ?? [];
+  // Sessions archivées : requête DÉDIÉE, envoyée seulement quand le bouton
+  // « Revoir les archives » est actif (0 requête supplémentaire sinon).
+  const { data: archivedData } = useQuery({
+    queryKey: ["sessions", "bulletins-view-archived", schoolFilter],
+    queryFn: () =>
+      sessionsApi.list(
+        hasSchoolSelected
+          ? { school_id: schoolFilter, view: "archived" }
+          : undefined,
+      ),
+    enabled: hasSchoolSelected && showArchived,
+  });
+  const archivedCount = showArchived ? (archivedData?.sessions?.length ?? 0) : 0;
+
+  // Fusion actives + archivées (tri antéchronologique : année puis mois).
+  // Quand showArchived est false, STRICTEMENT le flux actif historique.
+  const sessions = useMemo(() => {
+    const base = sessionsData?.sessions ?? [];
+    const arch = showArchived ? (archivedData?.sessions ?? []) : [];
+    if (arch.length === 0) return base;
+    const merged = [...base, ...arch];
+    merged.sort((a, b) => b.year - a.year || b.month - a.month);
+    return merged;
+  }, [sessionsData, archivedData, showArchived]);
   const schools = schoolsData?.schools ?? [];
   // Cascade stricte : PAS d'auto-sélection. L'utilisateur doit choisir.
   const autoSessionId = selectedSessionId;
@@ -292,6 +320,37 @@ export function BulletinsView() {
               </Select>
             </div>
 
+            {/* Revoir les archives — sessions archivées de l'école choisie.
+                Off par défaut : aucun changement tant que le bouton est off. */}
+            <div className="space-y-1.5 min-w-[150px] flex-1 max-w-[220px] min-w-0">
+              <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                <Archive className="w-3 h-3" /> Archives
+              </label>
+              <Button
+                variant={showArchived ? "default" : "outline"}
+                className="w-full"
+                disabled={!hasSchoolSelected}
+                onClick={() => {
+                  const next = !showArchived;
+                  setShowArchived(next);
+                  // En désactivant : si la session affichée est une archive,
+                  // on la déselectionne.
+                  if (!next && selectedSession?.status === "archived") {
+                    setSelectedSessionId(undefined);
+                    setClassFilter("all");
+                  }
+                }}
+              >
+                <Archive className="w-4 h-4 mr-1.5" />
+                {showArchived ? "Masquer les archives" : "Revoir les archives"}
+                {showArchived && archivedCount > 0 && (
+                  <Badge variant="secondary" className="ml-1.5 h-4 px-1 text-[10px]">
+                    {archivedCount}
+                  </Badge>
+                )}
+              </Button>
+            </div>
+
             {/* Filtre Classe (impression ciblée) — apparaît une fois la
                 session choisie. "" = TOUTES les classes (défaut).
                 Les classes exemptées sont visibles mais non
@@ -331,6 +390,20 @@ export function BulletinsView() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Session archivée sélectionnée : bandeau lecture seule — relevés de
+          notes et bulletins A5 restent consultables et réimprimables. */}
+      {selectedSession?.status === "archived" && (
+        <div className="flex items-start gap-2 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-xs text-zinc-700">
+          <Archive className="mt-0.5 w-3.5 h-3.5 shrink-0" />
+          <span>
+            Session archivée — {monthLabel(selectedSession.month)} {selectedSession.year}.
+            Lecture seule : les relevés de notes et les bulletins A5 de cette session
+            peuvent être revus et réimprimés ci-dessous ; les notes ne sont plus
+            modifiables.
+          </span>
+        </div>
+      )}
 
       {/* === États vides de la cascade stricte === */}
       {waitingForSchool ? (
