@@ -36,6 +36,7 @@ interface ReleveSubjectGrade {
   subject_name: string;
   value: number;
   max_score: number;
+  coefficient: number; // coefficient effectif du niveau (formules Excel)
   has_grade: boolean;
 }
 
@@ -49,6 +50,7 @@ interface ReleveStudent {
   total: number;
   average: number;
   average_scale: number;
+  coef_sum: number; // Σ coefficients des matières notées (dénominateur formule école)
   has_average: boolean;
   observation: string;
 }
@@ -92,6 +94,7 @@ interface ReleveData {
   total_g: number;
   total_f: number;
   total_t: number;
+  pass_threshold: number; // seuil de réussite EFFECTIF (échelle du niveau)
   students: ReleveStudent[];
   stats: ReleveStats;
 }
@@ -146,6 +149,19 @@ function chunkStudents(students: ReleveStudent[], prenomsWidthMm: number): Relev
 
 function isEPS(name: string): boolean {
   return name.trim().toUpperCase() === "EPS";
+}
+
+// Lettre de colonne Excel (1 → A, 28 → AB) — construit les plages des
+// formules live « Total = SOMME(notes) » et « Moyenne = SOMME / Σ coefs ».
+function colLetter(col: number): string {
+  let s = "";
+  let c = col;
+  while (c > 0) {
+    const m = (c - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    c = Math.floor((c - 1) / 26);
+  }
+  return s;
 }
 
 // Abréviation des noms de matières pour libérer de la largeur.
@@ -459,6 +475,11 @@ async function exportReleveExcelAsync(data: ReleveData): Promise<void> {
   const { Workbook } = await import("exceljs");
   const wb = new Workbook();
   wb.creator = "SYGREN";
+  // FORMULES VISIBLES — recalcul forcé à l'ouverture (même mécanique que le
+  // fichier CM2 Task 98) : les lecteurs qui ne recalculent pas (LibreOffice
+  // par défaut, Excel mobile, aperçus) affichent les valeurs en cache écrites
+  // avec chaque formule — et un clic sur la cellule montre le calcul.
+  wb.calcProperties.fullCalcOnLoad = true;
 
   // Matières (libellés abrégés, comme les entêtes du PDF)
   const subjects: { name: string; display_name: string }[] =
@@ -583,21 +604,53 @@ async function exportReleveExcelAsync(data: ReleveData): Promise<void> {
   }
 
   // --- Lignes élèves (numérotation continue, filles en rouge, EPS surlignée) ---
+  // FORMULES VISIBLES : notes en VALEURS NUMÉRIQUES, Total = SOMME(notes),
+  // Moyenne = SOMME(notes) / dénominateur de la formule école (Σ coefs au
+  // CP/CE /10, Σ coefs / 2 au CM /20), Obs. = « A » si moyenne ≥ seuil.
+  // Chaque formule est écrite avec sa VALEUR EN CACHE (résultat backend) —
+  // affichage immédiat partout, calcul vérifiable dans Excel.
+  const noteFirstCol = 5;
+  const noteLastCol = 4 + subjects.length;
+  const noteRange =
+    subjects.length > 0 ? `${colLetter(noteFirstCol)}{R}:${colLetter(noteLastCol)}{R}` : "";
+  const moyColLetter = colLetter(nCols - 1);
+  const seuil = data.pass_threshold;
   data.students.forEach((e, i) => {
     const fille = e.gender === "F";
     const r = 9 + i;
-    const values: Array<string | number> = [
+    const nr = noteRange.replace(/\{R\}/g, String(r));
+    // Dénominateur de la formule école pour CET élève : Σ coefficients des
+    // matières notées (CM : moitié — même règle que computeSessionResults).
+    const denom = e.average_scale === 20 ? e.coef_sum / 2 : e.coef_sum;
+    const values: Array<
+      string | number | { formula: string; result: string | number }
+    > = [
       i + 1,
       e.matricule,
       e.last_name.toUpperCase(),
       e.first_name.toUpperCase(),
       ...subjects.map((_s, idx) => {
         const g = e.grades[idx];
-        return g ? fmt(g.value, g.has_grade) : "—";
+        return g && g.has_grade ? g.value : "—";
       }),
-      e.has_average ? fmt(e.total, true) : "—",
-      e.has_average ? fmt(e.average, true) : "—",
-      e.observation,
+      subjects.length > 0
+        ? {
+            formula: `IF(COUNT(${nr})=0,"—",SUM(${nr}))`,
+            result: e.has_average ? e.total : "—",
+          }
+        : "—",
+      subjects.length > 0
+        ? {
+            formula: `IF(COUNT(${nr})=0,"—",ROUND(SUM(${nr})/${denom},2))`,
+            result: e.has_average ? e.average : "—",
+          }
+        : "—",
+      subjects.length > 0
+        ? {
+            formula: `IF(ISNUMBER(${moyColLetter}${r}),IF(${moyColLetter}${r}>=${seuil},"A","R"),"R")`,
+            result: e.observation,
+          }
+        : e.observation,
     ];
     const row = ws.getRow(r);
     row.values = values;
@@ -612,6 +665,8 @@ async function exportReleveExcelAsync(data: ReleveData): Promise<void> {
         col === 3 || col === 4
           ? { horizontal: "left", vertical: "middle", wrapText: true }
           : { horizontal: "center", vertical: "middle", wrapText: true };
+      // Moyenne sur 2 décimales (14,35) — le calcul reste vérifiable.
+      if (col === nCols - 1) c.numFmt = "0.00";
       // Cellules EPS surlignées en jaune et en gras (comme le PDF)
       const subjIdx = col - 5;
       if (subjIdx >= 0 && subjIdx < subjects.length && isEPS(subjects[subjIdx].name)) {
@@ -622,18 +677,30 @@ async function exportReleveExcelAsync(data: ReleveData): Promise<void> {
   });
 
   // --- Bloc statistiques (mêmes lignes/couleurs que le bloc du PDF) ---
+  // FORMULES VISIBLES : T = G + F ; % Admis = Admis / Présents (ratio en
+  // format %) — chaque formule avec sa valeur en cache.
   const rStat = 9 + data.students.length + 1; // 1 rangée d'aération
   const statHead = ws.getRow(rStat);
   statHead.values = ["", "G", "F", "T"];
-  const statRows: Array<[string, string, string, string, string | undefined, string | undefined, string | undefined]> = [
-    ["Inscrits", `${stats.inscrits_g}`, `${stats.inscrits_f}`, `${stats.inscrits_t}`, BLUE_X, RED_X, undefined],
-    ["Présents", `${stats.presents_g}`, `${stats.presents_f}`, `${stats.presents_t}`, BLUE_X, RED_X, undefined],
-    ["Admis", `${stats.admis_g}`, `${stats.admis_f}`, `${stats.admis_t}`, ADMIS_X, ADMIS_X, ADMIS_X],
+  const rIns = rStat + 1;
+  const rPre = rStat + 2;
+  const rAdm = rStat + 3;
+  type StatCell = string | number | { formula: string; result: string | number };
+  // % Admis d'une colonne : Admis / Présents (cache = ratio backend ; « — »
+  // si aucun présent — même convention que la synthèse).
+  const pctCell = (colLetterGFT: string, pct: number, presents: number): StatCell => ({
+    formula: `IF(COUNT(${colLetterGFT}${rPre})=0,"—",${colLetterGFT}${rAdm}/${colLetterGFT}${rPre})`,
+    result: presents > 0 ? pct / 100 : "—",
+  });
+  const statRows: Array<[string, StatCell, StatCell, StatCell, string | undefined, string | undefined, string | undefined]> = [
+    ["Inscrits", stats.inscrits_g, stats.inscrits_f, { formula: `B${rIns}+C${rIns}`, result: stats.inscrits_t }, BLUE_X, RED_X, undefined],
+    ["Présents", stats.presents_g, stats.presents_f, { formula: `B${rPre}+C${rPre}`, result: stats.presents_t }, BLUE_X, RED_X, undefined],
+    ["Admis", stats.admis_g, stats.admis_f, { formula: `B${rAdm}+C${rAdm}`, result: stats.admis_t }, ADMIS_X, ADMIS_X, ADMIS_X],
     [
       "% Admis",
-      `${fmt(stats.pct_g, true)}%`,
-      `${fmt(stats.pct_f, true)}%`,
-      `${fmt(stats.pct_t, true)}%`,
+      pctCell("B", stats.pct_g, stats.presents_g),
+      pctCell("C", stats.pct_f, stats.presents_f),
+      pctCell("D", stats.pct_t, stats.presents_t),
       BLUE_X,
       RED_X,
       undefined,
@@ -654,6 +721,8 @@ async function exportReleveExcelAsync(data: ReleveData): Promise<void> {
         const color = col === 2 ? cg : col === 3 ? cf : ct;
         c.font = font(10, true, color);
         c.alignment = { horizontal: "center", vertical: "middle" };
+        // Ligne % Admis : ratio affiché en pourcentage (85,71 %)
+        if (label === "% Admis") c.numFmt = "0.##%";
       }
     }
   });

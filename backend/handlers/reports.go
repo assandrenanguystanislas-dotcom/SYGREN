@@ -42,6 +42,7 @@ type ReleveSubjectGrade struct {
         SubjectName string  `json:"subject_name"`
         Value       float64 `json:"value"`     // note brute (ex: 18.5/20, 44/50)
         MaxScore    int     `json:"max_score"` // barème de la matière pour le niveau
+        Coefficient float64 `json:"coefficient"` // coefficient EFFECTIF du niveau (formules Excel visibles)
         HasGrade    bool    `json:"has_grade"` // false si aucune note saisie
 }
 
@@ -54,8 +55,9 @@ type ReleveStudent struct {
         Gender       string               `json:"gender"` // "M" ou "F" (F → rouge côté frontend)
         Grades       []ReleveSubjectGrade `json:"grades"`
         Total        float64              `json:"total"`         // somme des notes brutes
-        Average      float64              `json:"average"`       // CP : Total / Σ coefs (/10) ; CE/CM : Total / (Σ coefs / 2) (/20)
-        AverageScale int                  `json:"average_scale"` // 10 (CP) ou 20 (CE/CM)
+        Average      float64              `json:"average"`       // CP/CE : Total / Σ coefs (/10) ; CM : Total / (Σ coefs / 2) (/20)
+        AverageScale int                  `json:"average_scale"` // 10 (CP/CE) ou 20 (CM)
+        CoefSum      float64              `json:"coef_sum"`     // Σ coefficients des matières NOTÉES — dénominateur de la formule école (formules Excel visibles)
         HasAverage   bool                 `json:"has_average"`
         Observation  string               `json:"observation"` // "A" (Admis) ou "R" (Refusé)
 }
@@ -111,6 +113,10 @@ type ReleveData struct {
         TotalG int `json:"total_g"`
         TotalF int `json:"total_f"`
         TotalT int `json:"total_t"`
+        // Seuil de réussite EFFECTIF de la classe (seuil Settings /20 converti
+        // à l'échelle du niveau — CP/CE /10 : seuil/2, CM /20 : seuil tel quel)
+        // — sert aux formules Excel « Obs. = A si moyenne ≥ seuil »
+        PassThreshold float64 `json:"pass_threshold"`
         // Élèves + matières + stats
         Students []ReleveStudent `json:"students"`
         Stats    ReleveStats     `json:"stats"`
@@ -211,6 +217,9 @@ func buildReleveData(session models.EvaluationSession, classID string) (ReleveDa
         _, passThreshold, _ := GetSystemSettings()
         scale := averageScaleForLevel(class.Level)
         effectiveThreshold := passThreshold * scale / 20.0
+        // Formules Excel visibles : le seuil EFFECTIF accompagne les données
+        // (Obs. = « A » si moyenne ≥ seuil — même règle que le backend).
+        passThresholdEffective := effectiveThreshold
 
         // 7. Construire la liste des élèves du relevé.
         // Ordre initial : alphabétique (last_name, first_name ASC) garanti par la
@@ -230,21 +239,25 @@ func buildReleveData(session models.EvaluationSession, classID string) (ReleveDa
                 if res, ok := resultByStudentID[st.ID]; ok {
                         // Construire les notes par matière (on garde l'ordre du backend).
                         total := 0.0
+                        coefSum := 0.0
                         for _, sg := range res.SubjectGrades {
                                 rg := ReleveSubjectGrade{
                                         SubjectName: sg.SubjectName,
                                         MaxScore:    sg.MaxScore,
+                                        Coefficient: sg.Coefficient,
                                         HasGrade:    sg.HasGrade,
                                         Value:       0,
                                 }
                                 if sg.HasGrade {
                                         rg.Value = sg.Grade
                                         total += sg.Grade
+                                        coefSum += sg.Coefficient
                                 }
                                 rs.Grades = append(rs.Grades, rg)
                         }
                         rs.Total = total
                         rs.Average = res.Average
+                        rs.CoefSum = coefSum
                         rs.HasAverage = res.HasAverage
                         // Observation : A=Admis, R=Refusé
                         if res.HasAverage && res.Average >= effectiveThreshold {
@@ -389,6 +402,7 @@ func buildReleveData(session models.EvaluationSession, classID string) (ReleveDa
                 TotalG:         stats.InscritsG,
                 TotalF:         stats.InscritsF,
                 TotalT:         stats.InscritsT,
+                PassThreshold:  passThresholdEffective,
                 Students:       releveStudents,
                 Stats:          stats,
         }

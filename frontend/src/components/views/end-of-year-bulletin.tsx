@@ -829,6 +829,10 @@ async function exportEofyBulletinsExcelAsync(
   const { Workbook } = await import("exceljs");
   const wb = new Workbook();
   wb.creator = "SYGREN";
+  // FORMULES VISIBLES — recalcul forcé à l'ouverture (même mécanique que le
+  // fichier CM2 Task 98) : la Moyenne Annuelle = (compositions + 2 × passage)
+  // / 3 est écrite en formule Excel avec sa valeur en cache.
+  wb.calcProperties.fullCalcOnLoad = true;
 
   const limited = rows.length > EOY_EXCEL_MAX_SHEETS;
   const list = limited ? rows.slice(0, EOY_EXCEL_MAX_SHEETS) : rows;
@@ -970,7 +974,23 @@ async function exportEofyBulletinsExcelAsync(
     ws.getRow(r + 10).height = 4;
 
     // --- Moyennes (fond pastel sur la moyenne annuelle) ---
-    const moy = (rr: number, label: string, value: string, highlight: boolean) => {
+    // FORMULES VISIBLES : moyennes en VALEURS NUMÉRIQUES et Moyenne Annuelle
+    // = (compositions + 2 × passage) / 3 avec replis — valeur en cache écrite
+    // avec la formule (affichage immédiat partout, calcul vérifiable d'un
+    // clic dans Excel).
+    const rPass = r + 11;
+    const rCompo = r + 12;
+    const hasPassB = !!row.has_moyenne_passage && row.moyenne_passage != null;
+    const hasCompoB = !!row.has_moyenne_compositions && row.moyenne_compositions != null;
+    type MoyCell = number | "" | { formula: string; result: number | string };
+    const annCell: MoyCell =
+      hasCompoB || hasPassB
+        ? {
+            formula: `IF(AND(ISNUMBER(D${rCompo}),ISNUMBER(D${rPass})),ROUND((D${rCompo}+2*D${rPass})/3,2),IF(ISNUMBER(D${rCompo}),ROUND(D${rCompo},2),IF(ISNUMBER(D${rPass}),ROUND(D${rPass},2),"")))`,
+            result: row.has_moyenne_annuelle && row.moyenne_annuelle != null ? row.moyenne_annuelle : "",
+          }
+        : "";
+    const moy = (rr: number, label: string, value: MoyCell, highlight: boolean) => {
       ws.mergeCells(rr, 1, rr, 3);
       const lc = ws.getCell(rr, 1);
       lc.value = label;
@@ -978,7 +998,10 @@ async function exportEofyBulletinsExcelAsync(
       lc.alignment = { horizontal: "left", vertical: "middle" };
       ws.mergeCells(rr, 4, rr, 5);
       const vc = ws.getCell(rr, 4);
-      vc.value = `${value}/ ${scale}`;
+      vc.value = value === "" ? "" : value;
+      if (typeof value === "number" || typeof value === "object") {
+        vc.numFmt = `0.00"/ ${scale}"`; // affichage « 14,35/ 20 »
+      }
       vc.font = font(11, true);
       vc.alignment = { horizontal: "right", vertical: "middle" };
       for (let col = 1; col <= 5; col++) {
@@ -988,9 +1011,9 @@ async function exportEofyBulletinsExcelAsync(
       }
       ws.getRow(rr).height = 16;
     };
-    moy(r + 11, "Moyenne de la composition de Passage", fmtMoy(row.moyenne_passage, row.has_moyenne_passage), false);
-    moy(r + 12, "Moyenne des compositions Mensuelles", fmtMoy(row.moyenne_compositions, row.has_moyenne_compositions), false);
-    moy(r + 13, "Moyenne Annuelle", fmtMoy(row.moyenne_annuelle, row.has_moyenne_annuelle), true);
+    moy(r + 11, "Moyenne de la composition de Passage", hasPassB ? row.moyenne_passage : "", false);
+    moy(r + 12, "Moyenne des compositions Mensuelles", hasCompoB ? row.moyenne_compositions : "", false);
+    moy(r + 13, "Moyenne Annuelle", annCell, true);
     full(r + 14, `Rang : ${i + 1} sur ${effectif} élèves.`, 11, false, { box: true });
     ws.getRow(r + 15).height = 4;
 

@@ -531,6 +531,11 @@ export async function exportGlobalSyntheseExcel(
   const { Workbook } = await import("exceljs");
   const wb = new Workbook();
   wb.creator = "SYGREN";
+  // FORMULES VISIBLES — recalcul forcé à l'ouverture (même mécanique que le
+  // fichier CM2 Task 98) : T = G + F, sous-totaux/TOTAL = SOMME des écoles,
+  // TAUX = ADMIS / PRÉSENTS, MOYENNE pondérée = Σ(moy×présents)/Σprésents —
+  // chaque formule avec sa valeur en cache, calcul vérifiable d'un clic.
+  wb.calcProperties.fullCalcOnLoad = true;
   const ws = wb.addWorksheet("Synthèse globale", {
     views: [{ state: "frozen", ySplit: 6, showGridLines: false }],
     pageSetup: {
@@ -618,10 +623,11 @@ export async function exportGlobalSyntheseExcel(
     ["G", "F", "T"].forEach((x, i) => setHeaderCell(6, col + i, x));
   });
 
-  // Sections par IEP + sous-totaux + TOTAL (valeurs numériques).
+  // Sections par IEP + sous-totaux + TOTAL (formules visibles + caches).
+  type XCell = string | number | { formula: string; result: string | number };
   const writeNumericRow = (
     rowIdx: number,
-    values: Array<string | number>,
+    values: Array<XCell>,
     opts: { bold?: boolean; bg?: string; white?: boolean; alignLeft?: boolean } = {},
   ) => {
     const row = ws.getRow(rowIdx);
@@ -642,6 +648,9 @@ export async function exportGlobalSyntheseExcel(
   const groupsIep = groupByIep(d.schools);
   let rowIdx = 7;
   let n = 0;
+  // Plages écoles (première/dernière ligne de chaque section IEP) pour le
+  // TOTAL GÉNÉRAL — sommé sur les écoles (les sous-totaux sont exclus).
+  const schoolRanges: Array<[number, number]> = [];
   for (const g of groupsIep) {
     // Bande de section IEP (secteur du conseiller en tête le cas échéant).
     ws.mergeCells(rowIdx, 1, rowIdx, COLS);
@@ -653,9 +662,13 @@ export async function exportGlobalSyntheseExcel(
     for (let col = 1; col <= COLS; col++) ws.getRow(rowIdx).getCell(col).border = EXCEL_BOX;
     rowIdx += 1;
 
+    const firstSchoolRow = rowIdx;
     for (const r of g.rows) {
       n += 1;
       const zebra = n % 2 === 0 ? "FFE4F4ED" : undefined;
+      // FORMULES VISIBLES : T = G + F (inscrits/présents/admis) et
+      // TAUX = ADMIS T / PRÉSENTS T — valeur en cache écrite avec chaque
+      // formule. La MOYENNE /20 (moyennes normalisées serveur) reste donnée.
       writeNumericRow(
         rowIdx,
         [
@@ -664,36 +677,104 @@ export async function exportGlobalSyntheseExcel(
           r.school_code || "—",
           r.inscrits_g,
           r.inscrits_f,
-          r.inscrits_t,
+          { formula: `D${rowIdx}+E${rowIdx}`, result: r.inscrits_t },
           r.presents_g,
           r.presents_f,
-          r.presents_t,
+          { formula: `G${rowIdx}+H${rowIdx}`, result: r.presents_t },
           r.admis_g,
           r.admis_f,
-          r.admis_t,
-          r.presents_t > 0 ? r.taux_t : "—",
+          { formula: `J${rowIdx}+K${rowIdx}`, result: r.admis_t },
+          r.presents_t > 0
+            ? { formula: `IF(I${rowIdx}=0,"—",L${rowIdx}/I${rowIdx})`, result: r.taux_t / 100 }
+            : "—",
           r.presents_t > 0 ? r.moyenne : "—",
         ],
         { bg: zebra, bold: false },
       );
+      ws.getRow(rowIdx).getCell(13).numFmt = "0.##%";
       rowIdx += 1;
     }
+    const lastSchoolRow = rowIdx - 1;
+    schoolRanges.push([firstSchoolRow, lastSchoolRow]);
     const st = g.subtotal;
+    const sumCol = (col: string, cached: number): XCell => ({
+      formula: `SUM(${col}${firstSchoolRow}:${col}${lastSchoolRow})`,
+      result: cached,
+    });
     writeNumericRow(
       rowIdx,
-      ["", subtotalLabelText(d, g, groupsIep.length, true), "", st.inscrits_g, st.inscrits_f, st.inscrits_t, st.presents_g, st.presents_f, st.presents_t, st.admis_g, st.admis_f, st.admis_t, st.presents_t > 0 ? st.taux_t : "—", st.presents_t > 0 ? st.moyenne : "—"],
+      [
+        "",
+        subtotalLabelText(d, g, groupsIep.length, true),
+        "",
+        sumCol("D", st.inscrits_g),
+        sumCol("E", st.inscrits_f),
+        sumCol("F", st.inscrits_t),
+        sumCol("G", st.presents_g),
+        sumCol("H", st.presents_f),
+        sumCol("I", st.presents_t),
+        sumCol("J", st.admis_g),
+        sumCol("K", st.admis_f),
+        sumCol("L", st.admis_t),
+        st.presents_t > 0
+          ? { formula: `IF(I${rowIdx}=0,"—",L${rowIdx}/I${rowIdx})`, result: st.taux_t / 100 }
+          : "—",
+        st.presents_t > 0
+          ? {
+              formula: `IF(SUM(I${firstSchoolRow}:I${lastSchoolRow})=0,"—",SUMPRODUCT(N${firstSchoolRow}:N${lastSchoolRow},I${firstSchoolRow}:I${lastSchoolRow})/SUM(I${firstSchoolRow}:I${lastSchoolRow}))`,
+              result: st.moyenne,
+            }
+          : "—",
+      ],
       { bold: true, bg: "FFFDEBDA" },
     );
+    ws.getRow(rowIdx).getCell(13).numFmt = "0.##%";
     rowIdx += 1;
   }
 
-  // TOTAL GÉNÉRAL.
+  // TOTAL GÉNÉRAL — SOMME sur TOUTES les lignes écoles (plages disjointes
+  // par section IEP) ; TAUX et MOYENNE pondérée recalculés sur le même
+  // périmètre — chaque agrégat est vérifiable d'un clic.
   const t = d.totals;
-  writeNumericRow(
-    rowIdx,
-    ["", `TOTAL GÉNÉRAL — ${d.schools_count} ÉCOLE(S)`, "", t.inscrits_g, t.inscrits_f, t.inscrits_t, t.presents_g, t.presents_f, t.presents_t, t.admis_g, t.admis_f, t.admis_t, t.presents_t > 0 ? t.taux_t : "—", t.presents_t > 0 ? t.moyenne : "—"],
-    { bold: true, bg: "FF009E60", white: true },
-  );
+  {
+    const colSum = (col: string, cached: number): XCell => ({
+      formula: `SUM(${schoolRanges.map(([a, b]) => `${col}${a}:${col}${b}`).join(",")})`,
+      result: cached,
+    });
+    const presAll = schoolRanges.map(([a, b]) => `I${a}:I${b}`).join(",");
+    const admAll = schoolRanges.map(([a, b]) => `L${a}:L${b}`).join(",");
+    const moyProd = schoolRanges
+      .map(([a, b]) => `SUMPRODUCT(N${a}:N${b},I${a}:I${b})`)
+      .join("+");
+    writeNumericRow(
+      rowIdx,
+      [
+        "",
+        `TOTAL GÉNÉRAL — ${d.schools_count} ÉCOLE(S)`,
+        "",
+        colSum("D", t.inscrits_g),
+        colSum("E", t.inscrits_f),
+        colSum("F", t.inscrits_t),
+        colSum("G", t.presents_g),
+        colSum("H", t.presents_f),
+        colSum("I", t.presents_t),
+        colSum("J", t.admis_g),
+        colSum("K", t.admis_f),
+        colSum("L", t.admis_t),
+        t.presents_t > 0
+          ? { formula: `IF(I${rowIdx}=0,"—",L${rowIdx}/I${rowIdx})`, result: t.taux_t / 100 }
+          : "—",
+        t.presents_t > 0
+          ? {
+              formula: `IF(SUM(${presAll})=0,"—",(${moyProd})/SUM(${presAll}))`,
+              result: t.moyenne,
+            }
+          : "—",
+      ],
+      { bold: true, bg: "FF009E60", white: true },
+    );
+    ws.getRow(rowIdx).getCell(13).numFmt = "0.##%";
+  }
   rowIdx += 2;
 
   // Pied : note de bas de document.

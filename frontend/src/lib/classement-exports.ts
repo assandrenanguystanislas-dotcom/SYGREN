@@ -386,6 +386,13 @@ export async function exportClassementExcel(
   const { Workbook } = await import("exceljs");
   const wb = new Workbook();
   wb.creator = "SYGREN";
+  // FORMULES VISIBLES — recalcul forcé à l'ouverture (même mécanique que le
+  // fichier CM2 Task 98) : répartition des mentions = NB.SI sur la colonne
+  // Mention. Les agrégats /20 (moyenne de classe, médiane, taux…) restent
+  // les valeurs serveur : les moyennes de la colonne sont sur le barème
+  // PROPRE à chaque niveau (CP/CE /10, CM /20) — une formule directe sur la
+  // colonne donnerait un chiffre différent au CP (pas de fausse transparence).
+  wb.calcProperties.fullCalcOnLoad = true;
   const ws = wb.addWorksheet("Classement", {
     views: [{ state: "frozen", ySplit: 6, showGridLines: false }],
     pageSetup: {
@@ -440,18 +447,19 @@ export async function exportClassementExcel(
   });
 
   // Données — zebra pastel, moyenne en gras.
+  // FORMULES VISIBLES : la Moyenne est une VALEUR NUMÉRIQUE (le format de
+  // cellule « 0.00 /20 » reproduit l'affichage « 14,35 / 20 ») — exploitable
+  // par les formules et les tris Excel.
   input.rows.forEach((r, i) => {
     const row = ws.getRow(7 + i);
     const zebra = i % 2 === 1 ? { type: "pattern" as const, pattern: "solid" as const, fgColor: { argb: "FFE4F4ED" } } : undefined;
-    const moyenne = r.has_average
-      ? `${r.average.toFixed(2)} / ${r.average_scale ?? input.aggregateScale}`
-      : "—";
-    const values = [
+    const moyScale = r.average_scale ?? input.aggregateScale;
+    const values: Array<string | number> = [
       r.rank_label,
       r.matricule,
       `${r.last_name} ${r.first_name}`,
       r.class_name || "—",
-      moyenne,
+      r.has_average ? r.average : "—",
       r.mention || "—",
       `${r.graded_count}/${r.total_subjects}`,
     ];
@@ -462,13 +470,20 @@ export async function exportClassementExcel(
       c.alignment = { horizontal: j === 2 ? "left" : "center", vertical: "middle", wrapText: j === 2 };
       c.border = EXCEL_BOX;
       if (zebra) c.fill = zebra;
+      // Moyenne numérique affichée « 14,35 / 20 » (barème du niveau)
+      if (j === 4 && r.has_average) c.numFmt = `0.00" / ${moyScale}"`;
     });
   });
 
   // Pied : statistiques + répartition des mentions.
+  // FORMULES VISIBLES : chaque mention = NB.SI sur la colonne Mention (F) —
+  // le comptage est vérifiable d'un clic. Les autres agrégats restent les
+  // valeurs serveur (normalisées /20 — voir remarque en tête de fonction).
   const scale = input.aggregateScale;
   const nf = (v: number) => (v > 0 ? v.toFixed(2) : "—");
-  const statsRows: [string, string][] = [
+  const mentionColRange = `F7:F${6 + input.rows.length}`;
+  type FootCell = string | number | { formula: string; result: number };
+  const statsRows: Array<[string, FootCell]> = [
     ["Moyenne de classe", nf(input.stats.class_average)],
     ["Meilleure moyenne", nf(input.stats.max_average)],
     ["Moyenne la plus basse", nf(input.stats.min_average)],
@@ -476,7 +491,11 @@ export async function exportClassementExcel(
     ["Taux de réussite (%)", input.stats.pass_rate.toFixed(0)],
     ["Taux de distinction (%)", input.stats.distinction_rate.toFixed(0)],
     ...Object.entries(input.stats.mention_distribution).map(
-      ([mention, count]) => [`Mention — ${mention}`, String(count)] as [string, string],
+      ([mention, count]) =>
+        [
+          `Mention — ${mention}`,
+          { formula: `COUNTIF(${mentionColRange},"${mention}")`, result: count },
+        ] as [string, FootCell],
     ),
   ];
   const footerStart = 7 + input.rows.length + 1; // 1 ligne vide de respiration

@@ -115,6 +115,20 @@ export interface BulletinEleve {
   /** true → appréciation NÉGATIVE (moyenne < 10/20 normalisés ou aucune
    *  note) : texte ROUGE. false/absent → positive : texte NOIR. */
   appreciationNegative?: boolean;
+  /** Données BRUTES pour les FORMULES Excel visibles du modèle .xlsx
+   *  (ignorées par les modèles PDF/Word) : valeur numérique par créneau
+   *  AFFICHÉ (les créneaux repli CP histGeo/edhcMilieu/sciences n'ont pas
+   *  de cellule dans le fichier), Σ coefficients des matières notées
+   *  affichées (dénominateur de la formule école), points obtenus / points
+   *  possibles de ces mêmes matières et moyenne backend (cache). */
+  exportCalc?: {
+    notesNum: Partial<Record<keyof BulletinEleve["notes"], number | null>>;
+    coefSum: number;
+    totalPoints: number;
+    totalSur: number;
+    averageNum: number | null;
+    hasGrade: boolean;
+  };
 }
 
 // Bordures bleues du modèle officiel.

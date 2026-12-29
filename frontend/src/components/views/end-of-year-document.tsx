@@ -455,6 +455,11 @@ async function exportEofyExcelAsync(o: EofyExportData): Promise<void> {
   const { Workbook } = await import("exceljs");
   const wb = new Workbook();
   wb.creator = "SYGREN";
+  // FORMULES VISIBLES — recalcul forcé à l'ouverture (même mécanique que le
+  // fichier CM2 Task 98) : Moyenne annuelle = (compositions + 2 × passage) / 3
+  // écrite en formule Excel avec ses replis (compo absente → passage, passage
+  // absent → compositions) — calcul vérifiable d'un clic dans Excel.
+  wb.calcProperties.fullCalcOnLoad = true;
   const ws = wb.addWorksheet("Resultats", {
     views: [{ state: "frozen", ySplit: 9, showGridLines: false }],
     pageSetup: {
@@ -551,19 +556,38 @@ async function exportEofyExcelAsync(o: EofyExportData): Promise<void> {
   }
 
   // --- Lignes élèves (numérotées, filles en rouge) ---
+  // FORMULES VISIBLES : moyennes en VALEURS NUMÉRIQUES (format « 0.00 ») et
+  // Moyenne annuelle = (F + 2×G) / 3 avec replis — valeur en cache écrite
+  // avec la formule (affichage immédiat partout).
   o.rows.forEach((row, i) => {
     const [xa, xr, xd] = decisionMarks(row);
     const girl = row.gender === "F";
     const r = 10 + i;
-    const values = [
+    const hasCompo = !!row.has_moyenne_compositions && row.moyenne_compositions != null;
+    const hasPass = !!row.has_moyenne_passage && row.moyenne_passage != null;
+    const annCell:
+      | number
+      | string
+      | { formula: string; result: number | string } =
+      hasCompo || hasPass
+        ? {
+            // Formule officielle du Conseil des Maîtres : moyenne annuelle =
+            // (moyenne des compositions + 2 × moyenne de passage) / 3 —
+            // replis : une seule moyenne disponible → elle seule (mêmes
+            // règles que le backend end_of_year.go).
+            formula: `IF(AND(ISNUMBER(F${r}),ISNUMBER(G${r})),ROUND((F${r}+2*G${r})/3,2),IF(ISNUMBER(F${r}),ROUND(F${r},2),IF(ISNUMBER(G${r}),ROUND(G${r},2),"")))`,
+            result: row.has_moyenne_annuelle && row.moyenne_annuelle != null ? row.moyenne_annuelle : "",
+          }
+        : "";
+    const values: Array<string | number | { formula: string; result: number | string }> = [
       i + 1,
       formatNomPrenoms(row),
       row.age ?? "",
       row.scolarite_cours ?? "",
       row.scolarite_totale ?? "",
-      fmtMoy(row.moyenne_compositions, row.has_moyenne_compositions),
-      fmtMoy(row.moyenne_passage, row.has_moyenne_passage),
-      fmtMoy(row.moyenne_annuelle, row.has_moyenne_annuelle),
+      hasCompo ? row.moyenne_compositions : "",
+      hasPass ? row.moyenne_passage : "",
+      annCell,
       xa,
       xr,
       xd,
@@ -578,6 +602,8 @@ async function exportEofyExcelAsync(o: EofyExportData): Promise<void> {
         col === 2
           ? { horizontal: "left", vertical: "middle", wrapText: true }
           : { horizontal: "center", vertical: "middle", wrapText: true };
+      // Moyennes sur 2 décimales (14,35) — le calcul reste vérifiable
+      if (col >= 6 && col <= 8) c.numFmt = "0.00";
     });
     ws.getCell(r, 2).font = { ...ws.getCell(r, 2).font, bold: true };
     ws.getCell(r, 8).font = { ...ws.getCell(r, 8).font, bold: true };

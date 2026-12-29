@@ -239,9 +239,18 @@ function buildBulletinEleve(
   const nomPrenoms = `${student.last_name} ${student.first_name}`.trim();
 
   const notes: BulletinEleve["notes"] = {};
-  // Dénominateur du TOTAL : somme des barèmes des matières réellement notées.
-  let totalSur = 0;
+  // Valeurs NUMÉRIQUES par créneau (formules Excel visibles) + sommes de la
+  // formule école — limitées aux créneaux AFFICHÉS dans le fichier (les
+  // créneaux repli CP histGeo/edhcMilieu/sciences n'ont pas de cellule).
+  const notesNum: Partial<Record<keyof BulletinEleve["notes"], number | null>> = {};
+  let coefSumCalc = 0;
+  let totalPointsCalc = 0;
+  let totalSurCalc = 0;
   let anyGrade = false;
+  const DISPLAYED_SLOTS = new Set<string>([
+    "explText", "eveilMilieu", "maths", "dictee", "eps", "copie", "ecriture",
+    "expressionEcrite", "dessin", "edhc", "lecture", "poesieChant",
+  ]);
   for (const g of student.grades) {
     const slot = mapSubjectName(g.subject_name);
     if (!slot) continue; // sujet non mappé → on ignore
@@ -249,9 +258,14 @@ function buildBulletinEleve(
     // Task 37 — note affichée au format français : virgule + 2 décimales
     // si décimal (7,37 · 8,50) — entier inchangé (10).
     notes[slot] = g.has_grade ? fmtNoteFr(g.value) : "";
-    if (g.has_grade) {
-      totalSur += g.max_score;
-      anyGrade = true;
+    if (DISPLAYED_SLOTS.has(slot)) {
+      notesNum[slot] = g.has_grade ? g.value : null;
+      if (g.has_grade) {
+        totalSurCalc += g.max_score;
+        totalPointsCalc += g.value;
+        coefSumCalc += g.coefficient || 0;
+        anyGrade = true;
+      }
     }
   }
 
@@ -278,8 +292,8 @@ function buildBulletinEleve(
     // Échelle de la moyenne pour CET élève (10 CP/CE, 20 CM — backend).
     averageScale: student.average_scale,
     notes,
-    // TOTAL : points obtenus / points possibles (matières notées).
-    total: anyGrade ? `${fmtNum(student.total)}/${fmtNum(totalSur)}` : undefined,
+    // TOTAL : points obtenus / points possibles (matières notées affichées).
+    total: anyGrade ? `${fmtNum(student.total)}/${fmtNum(totalSurCalc)}` : undefined,
     moyenne: student.has_average ? fmtNum(student.average) : undefined,
     rangNum: rank > 0 ? rank : undefined,
     maitreName: maitreName || undefined,
@@ -314,6 +328,16 @@ function buildBulletinEleve(
         appreciationNegative: appr.negative,
       };
     })(),
+    // Formules Excel visibles : valeurs brutes des cellules + dénominateur
+    // de la formule école (Σ coefs — CM : moitié) + caches TOTAL/MOYENNE.
+    exportCalc: {
+      notesNum,
+      coefSum: coefSumCalc,
+      totalPoints: totalPointsCalc,
+      totalSur: totalSurCalc,
+      averageNum: student.has_average ? student.average : null,
+      hasGrade: anyGrade,
+    },
   };
 }
 
@@ -586,6 +610,11 @@ async function exportBulletinsExcelAsync(
   const { Workbook } = await import("exceljs");
   const wb = new Workbook();
   wb.creator = "SYGREN";
+  // FORMULES VISIBLES — recalcul forcé à l'ouverture (même mécanique que le
+  // fichier CM2 Task 98) : valeurs en cache écrites avec chaque formule et
+  // calcul vérifiable d'un clic dans Excel (TOTAL = SOMME(notes), MOYENNE =
+  // SOMME(notes) / dénominateur formule école).
+  wb.calcProperties.fullCalcOnLoad = true;
 
   const limited = eleves.length > BULLETIN_EXPORT_MAX_SHEETS;
   const list = limited ? eleves.slice(0, BULLETIN_EXPORT_MAX_SHEETS) : eleves;
@@ -753,18 +782,23 @@ async function exportBulletinsExcelAsync(
     visa.font = font(9, true);
     visa.alignment = { horizontal: "center", vertical: "bottom", wrapText: true };
     // Lignes matières.
-    const matLabel = (rr: number, label: string, note: string | number | undefined) => {
+    const calc = e.exportCalc;
+    // Plage des cellules NOTES (colonne D) pour les formules TOTAL/MOYENNE.
+    const notesRange = `D${matStart}:D${matEnd}`;
+    // FORMULES VISIBLES : la note passée est la VALEUR NUMÉRIQUE (celle du
+    // calcul) — l'affichage reste réglé par le format de cellule.
+    const matLabel = (rr: number, label: string, note: string | number | null | undefined) => {
       ws.mergeCells(rr, 1, rr, 3);
       const lc = ws.getCell(rr, 1);
       lc.value = label;
       lc.font = font(10, true, GREEN_TXT.argb);
       lc.alignment = { horizontal: "left", vertical: "middle" };
       const nc = ws.getCell(rr, 4);
-      nc.value = note == null ? "" : String(note);
+      nc.value = note == null ? "" : note;
       nc.font = font(10, true);
       nc.alignment = { horizontal: "center", vertical: "middle" };
     };
-    matLabel(matStart, "Exploitation de Texte", e.notes.explText);
+    matLabel(matStart, "Exploitation de Texte", calc?.notesNum.explText);
     // Bloc « Éveil au Milieu » : label vertical + accolade + 3 sous-lignes,
     // note globale unique fusionnée sur les 3 lignes (colonne NOTES).
     ws.mergeCells(matStart + 1, 1, matStart + 3, 1);
@@ -785,12 +819,12 @@ async function exportBulletinsExcelAsync(
     });
     ws.mergeCells(matStart + 1, 4, matStart + 3, 4);
     const eveilNote = ws.getCell(matStart + 1, 4);
-    eveilNote.value = e.notes.eveilMilieu == null ? "" : String(e.notes.eveilMilieu);
+    eveilNote.value = calc?.notesNum.eveilMilieu == null ? "" : calc.notesNum.eveilMilieu;
     eveilNote.font = font(10, true);
     eveilNote.alignment = { horizontal: "center", vertical: "middle" };
     // Autres matières.
     AUTRES_MATIERES.forEach(([label, key], k) => {
-      matLabel(matStart + 4 + k, label, e.notes[key]);
+      matLabel(matStart + 4 + k, label, calc?.notesNum[key]);
     });
     // Bordures de tout le bloc matières/visas.
     for (let rr = matStart; rr <= matEnd; rr++) box(rr, 1, 6);
@@ -802,13 +836,20 @@ async function exportBulletinsExcelAsync(
     const d0 = matEnd + 1;
     ws.mergeCells(d0, 1, d0 + nbDroit - 1, 4); // colonne gauche vide
     for (let rr = d0; rr <= d0 + nbDroit - 1; rr++) box(rr, 1, 4);
-    const pair = (rr: number, lib: string, val: string, valArgb?: string) => {
+    const pair = (
+      rr: number,
+      lib: string,
+      val: string | number | { formula: string; result: string | number },
+      valArgb?: string,
+      numFmt?: string,
+    ) => {
       const lc = ws.getCell(rr, 5);
       lc.value = lib;
       lc.font = font(10, true, GREEN_TXT.argb);
       lc.alignment = { horizontal: "left", vertical: "middle" };
       const vc = ws.getCell(rr, 6);
       vc.value = val;
+      if (numFmt) vc.numFmt = numFmt;
       vc.font = font(10, true, valArgb);
       vc.alignment = { horizontal: "right", vertical: "middle" };
       box(rr, 5, 6);
@@ -826,8 +867,36 @@ async function exportBulletinsExcelAsync(
     box(d0 + 1, 5, 6);
     ws.getRow(d0 + 1).height = 26;
     zoneTitre(d0 + 2, "RÉSULTATS");
-    pair(d0 + 3, "TOTAL :", e.total == null ? "......../........" : String(e.total));
-    pair(d0 + 4, "MOYENNE :", e.moyenne ? `${e.moyenne} /${bareme}` : `........ /${bareme}`);
+    // FORMULES VISIBLES : TOTAL = SOMME des notes affichées (format « 122/170 »
+    // — points obtenus / points possibles des matières notées affichées) et
+    // MOYENNE = SOMME / dénominateur de la formule école (Σ coefs au CP/CE
+    // /10, Σ coefs / 2 au CM /20 — format « 14,35 /20 »). Chaque formule est
+    // écrite avec sa VALEUR EN CACHE (résultat backend) — affichage immédiat
+    // partout, calcul vérifiable d'un clic dans Excel.
+    if (calc?.hasGrade) {
+      const denom = bareme === 20 ? calc.coefSum / 2 : calc.coefSum;
+      pair(
+        d0 + 3,
+        "TOTAL :",
+        { formula: `IF(COUNT(${notesRange})=0,"",SUM(${notesRange}))`, result: calc.totalPoints },
+        undefined,
+        `0.##"/${calc.totalSur}"`,
+      );
+      if (calc.averageNum != null) {
+        pair(
+          d0 + 4,
+          "MOYENNE :",
+          { formula: `IF(COUNT(${notesRange})=0,"",ROUND(SUM(${notesRange})/${denom},2))`, result: calc.averageNum },
+          undefined,
+          `0.00" /${bareme}"`,
+        );
+      } else {
+        pair(d0 + 4, "MOYENNE :", `........ /${bareme}`);
+      }
+    } else {
+      pair(d0 + 3, "TOTAL :", "......../........");
+      pair(d0 + 4, "MOYENNE :", `........ /${bareme}`);
+    }
     pair(d0 + 5, "RANG :", rangLabelOf(e));
     let dr = d0 + 6;
     if (e.stats) {

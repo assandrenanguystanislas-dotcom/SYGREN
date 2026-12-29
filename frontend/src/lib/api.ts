@@ -1451,6 +1451,7 @@ export const reportsApi = {
       total_g: number;
       total_f: number;
       total_t: number;
+      pass_threshold: number; // seuil de réussite EFFECTIF (échelle du niveau)
       students: Array<{
         num: number;
         matricule: string;
@@ -1461,11 +1462,13 @@ export const reportsApi = {
           subject_name: string;
           value: number; // note brute (ex: 18.5/20)
           max_score: number;
+          coefficient: number; // coefficient effectif du niveau (formules Excel)
           has_grade: boolean;
         }>;
         total: number; // somme des notes brutes
         average: number; // moyenne sur l'échelle du niveau
-        average_scale: number; // 10 (CP) ou 20 (CE/CM)
+        average_scale: number; // 10 (CP/CE) ou 20 (CM)
+        coef_sum: number; // Σ coefficients des matières notées (dénominateur formule école)
         has_average: boolean;
         observation: string; // "A" (Admis) | "R" (Refusé)
       }>;

@@ -291,6 +291,23 @@ async function exportSyntheseExcelAsync(o: ExportData): Promise<void> {
   const { Workbook } = await import("exceljs");
   const wb = new Workbook();
   wb.creator = "SYGREN";
+  // FORMULES VISIBLES — recalcul forcé à l'ouverture (même mécanique que le
+  // fichier CM2 Task 98) : T = G + F et % ADMIS = ADMIS / PRÉSENTS écrits en
+  // formules Excel avec leur valeur en cache — le calcul est vérifiable d'un
+  // clic dans Excel.
+  wb.calcProperties.fullCalcOnLoad = true;
+
+  // Lettre de colonne Excel (1 → A) — plages des formules T/%
+  const colL = (col: number): string => {
+    let s = "";
+    let c = col;
+    while (c > 0) {
+      const m = (c - 1) % 26;
+      s = String.fromCharCode(65 + m) + s;
+      c = Math.floor((c - 1) / 26);
+    }
+    return s;
+  };
   const classes = o.classLevels.map((l) => l.class_name);
   const totalCols = 1 + classes.length * 3;
   const half = Math.floor(totalCols / 2);
@@ -369,6 +386,9 @@ async function exportSyntheseExcelAsync(o: ExportData): Promise<void> {
 
   // --- Lignes de données (INSCRITS / PRÉSENTS / ADMIS / % ADMIS) ---
   // Fond vert pastel une classe sur deux, « — » si 0 (comme le PDF).
+  // FORMULES VISIBLES : T = G + F (inscrits/présents/admis) et
+  // % ADMIS = ADMIS / PRÉSENTS (ratio, format %) — valeur en cache écrite
+  // avec chaque formule.
   const dataRows: Array<[string, "inscrits" | "presents" | "admis" | "pct_admis"]> = [
     ["INSCRITS", "inscrits"],
     ["PRÉSENTS", "presents"],
@@ -390,8 +410,26 @@ async function exportSyntheseExcelAsync(o: ExportData): Promise<void> {
       const c0 = 2 + ci * 3;
       vals.forEach((v, j) => {
         const c = ws.getCell(r, c0 + j);
-        c.value = v > 0 ? (isPct ? Math.round(v * 100) / 100 : v) : "—";
-        if (isPct && v > 0) c.numFmt = "0.##";
+        const x = colL(c0 + j);
+        if (isPct) {
+          // % ADMIS = ADMIS (ligne 13) / PRÉSENTS (ligne 12) — « — » si
+          // aucun présent ou aucun admis (même convention que le PDF).
+          c.value = {
+            formula: `IF(OR(COUNT(${x}12)=0,COUNT(${x}13)=0),"—",${x}13/${x}12)`,
+            result: v > 0 ? v / 100 : "—",
+          };
+          c.numFmt = "0.##%";
+        } else if (j === 2) {
+          // T = G + F — « — » si les deux sont vides/0.
+          const gL = colL(c0);
+          const fL = colL(c0 + 1);
+          c.value = {
+            formula: `IF(COUNT(${gL}${r},${fL}${r})=0,"—",SUM(${gL}${r},${fL}${r}))`,
+            result: v > 0 ? v : "—",
+          };
+        } else {
+          c.value = v > 0 ? v : "—";
+        }
         c.font = font(10, true);
         c.alignment = { horizontal: "center", vertical: "middle" };
         if (ci % 2 === 0) {
@@ -410,7 +448,26 @@ async function exportSyntheseExcelAsync(o: ExportData): Promise<void> {
   ws.getCell(rRec, half + 1).value = `GARÇONS : ${fmtPct(o.totals.pct_g)} %`;
   const rTot = rRec + 1;
   ws.mergeCells(rTot, 1, rTot, totalCols);
-  ws.getCell(rTot, 1).value = `${fmtPct(o.totals.pct_t)} %`;
+  // % GLOBAL — FORMULE VISIBLE : Σ ADMIS / Σ PRÉSENTS sur les blocs de
+  // toutes les classes (lignes 12/13, colonnes G+F+T de chaque bloc).
+  {
+    const presRanges: string[] = [];
+    const admRanges: string[] = [];
+    o.classLevels.forEach((_lvl, ci) => {
+      const c0 = 2 + ci * 3;
+      const gL = colL(c0);
+      const tL = colL(c0 + 2);
+      presRanges.push(`${gL}12:${tL}12`);
+      admRanges.push(`${gL}13:${tL}13`);
+    });
+    const presAll = presRanges.join(",");
+    const admAll = admRanges.join(",");
+    ws.getCell(rTot, 1).value = {
+      formula: `IF(OR(COUNT(${presAll})=0,COUNT(${admAll})=0),"—",SUM(${admAll})/SUM(${presAll}))`,
+      result: o.totals.pct_t > 0 ? o.totals.pct_t / 100 : "—",
+    };
+    ws.getCell(rTot, 1).numFmt = `0.##" %"`;
+  }
   ws.getRow(rRec).height = 20;
   ws.getRow(rTot).height = 22;
   for (let col = 1; col <= totalCols; col++) {

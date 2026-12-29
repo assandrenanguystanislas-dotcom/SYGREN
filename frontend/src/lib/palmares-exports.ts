@@ -397,6 +397,18 @@ function addPalmaresSheet(
     }
     row += 1; // respiration entre niveaux
   }
+
+  // Note de bas de feuille — FORMULE ÉCOLE (transparence des calculs) :
+  // rappel de la manière dont la moyenne de chaque élève est obtenue.
+  {
+    ws.mergeCells(row, 1, row, 6); // fusion sur les 6 colonnes
+    const nc = ws.getCell(row, 1);
+    nc.value =
+      "Moyenne = somme des notes / somme des coefficients (CP et CE — barème /10) ou somme des notes / moitié de la somme des coefficients (CM — barème /20). Rangs partagés en cas d'égalité de moyenne (1, 2, 2, 4…).";
+    nc.font = font(8, false, "FF555555");
+    nc.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+    ws.getRow(row).height = 24;
+  }
 }
 
 /** Export Excel : UN classeur, 2 feuilles FILLES / GARÇONS —
