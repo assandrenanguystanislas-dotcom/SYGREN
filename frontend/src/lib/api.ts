@@ -806,6 +806,9 @@ export const directorsApi = {
       password: string;
       school_id: string | null;
       active: boolean;
+      // Chef de centre (examens blancs) : "" = retirer la désignation,
+      // absent/null = inchangé — validation backend (admin / Admin IEP).
+      exam_center_id?: string;
       personnel: PersonnelDossierInput; // mise à jour COMPLÈTE du dossier
     }>,
   ) =>
@@ -1069,6 +1072,21 @@ export const sessionsApi = {
     apiFetch<EvaluationSession>(`/api/sessions/${id}/status`, {
       method: "PUT",
       body: JSON.stringify({ status }),
+    }),
+  /**
+   * Examens blancs — formulaire « Chef de centre » affiché AVANT la saisie
+   * des notes : le chef de centre écrit son nom & prénoms et choisit son
+   * centre d'examen. Le nom enregistré s'inscrit automatiquement dans la
+   * case « Le Directeur » des synthèses et relevés de notes (module
+   * Résultats). RBAC : admin + director/teacher de l'école de la session.
+   */
+  updateChefCentre: (
+    id: string,
+    data: { chef_centre_name: string; exam_center_id?: string },
+  ) =>
+    apiFetch<EvaluationSession>(`/api/sessions/${id}/chef-centre`, {
+      method: "PUT",
+      body: JSON.stringify(data),
     }),
   extend: (id: string, newCloseAt: string) =>
     apiFetch<EvaluationSession>(`/api/sessions/${id}/extend`, {
@@ -1713,8 +1731,20 @@ export const pdaApi = {
 export const cm2Api = {
   listRounds: () =>
     apiFetch<{ rounds: Cm2Round[]; count: number }>("/api/cm2/rounds"),
-  getFile: (year: number, number: number) =>
-    apiFetch<Cm2FileData>(`/api/cm2/files/${year}/${number}`),
+  /** eval_type : les COMPOSITIONS et les EXAMENS BLANCS forment des rounds
+   *  distincts — l'absence du paramètre reste = composition (rétrocompat). */
+  getFile: (
+    year: number,
+    number: number,
+    evalType?: "composition" | "exam_blanc",
+  ) => {
+    const qs = new URLSearchParams();
+    if (evalType) qs.set("eval_type", evalType);
+    const q = qs.toString();
+    return apiFetch<Cm2FileData>(
+      `/api/cm2/files/${year}/${number}${q ? `?${q}` : ""}`,
+    );
+  },
 };
 
 // Barrel agrégé pour rétro-compat

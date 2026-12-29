@@ -17,6 +17,7 @@ import {
   Eraser,
   Trash2,
   Sigma,
+  UserCog,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -28,10 +29,11 @@ import {
   gradeScalesApi,
   schoolsApi,
   classesApi,
+  examCentersApi,
 } from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
 import { useAutoSave, buildGradesMap, type SaveStatus } from "@/lib/use-autosave";
-import { monthLabel, SESSION_STATUS_CONFIG } from "@/lib/session-utils";
+import { monthLabel, SESSION_STATUS_CONFIG, evalTypeLabel } from "@/lib/session-utils";
 import type {
   StudentWithClass,
   Subject,
@@ -53,6 +55,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { SchoolCombobox } from "@/components/school-combobox";
 import { ClassCombobox } from "@/components/class-combobox";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -397,6 +408,104 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
     ? SESSION_STATUS_CONFIG[sessionStatus as keyof typeof SESSION_STATUS_CONFIG]
     : null;
 
+  // === EXAMEN BLANC — formulaire « Chef de centre » AVANT la saisie ===
+  // Demande : « en ce qui concerne les examens blancs, avant la saisie des
+  // notes faire ressortir un formulaire où on a nom et prénoms et les
+  // différents centres d'examens — le chef de centre écrit son nom et
+  // choisit son centre et de façon automatique son nom est inscrit dans la
+  // case des noms dédiée aux directeurs d'école dans le module Résultats,
+  // synthèses et relevés ».
+  const isExamBlanc = selectedSession?.eval_type === "exam_blanc";
+  const chefCentreName = (selectedSession?.chef_centre_name ?? "").trim();
+  const chefMissing = isExamBlanc && chefCentreName === "";
+  // Le formulaire est réservé à ceux qui saisissent les notes (RBAC backend
+  // de PUT /chef-centre : admin + director/teacher de l'école) — l'inspecteur
+  // consulte sans blocage ni formulaire.
+  const canManageChef = isAdmin || user?.role === "director" || isTeacher;
+
+  // Centres d'examen pour le choix « son centre » : le directeur/l'enseignant
+  // reçoit TOUS les centres de SON IEP (ListExamCenters), l'admin tous les
+  // centres. Pré-sélection : le centre de rattachement de l'école (module
+  // Écoles) quand il est connu.
+  const { data: chefCentersData } = useQuery({
+    queryKey: ["exam-centers", "grades-view", activeSchoolId ?? user?.school_id ?? ""],
+    queryFn: () => examCentersApi.list(),
+    enabled: isExamBlanc && hasSchoolSelected,
+  });
+  const examCenters = chefCentersData?.exam_centers ?? [];
+  const schoolCenterId = useMemo(() => {
+    const school = schools.find(
+      (s) => s.id === (activeSchoolId ?? user?.school_id),
+    );
+    return school?.exam_center_id ?? "";
+  }, [schools, activeSchoolId, user?.school_id]);
+
+  const [chefDialogOpen, setChefDialogOpen] = useState(false);
+  const [chefNameInput, setChefNameInput] = useState("");
+  const [chefCentreInput, setChefCentreInput] = useState("");
+  const [savingChef, setSavingChef] = useState(false);
+  // Une seule ouverture automatique par session (fermer sans enregistrer
+  // n'ouvre pas en boucle — la carte de blocage reste le point d'entrée).
+  const chefAutoOpenedFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      isExamBlanc &&
+      chefMissing &&
+      selectedSessionId &&
+      canManageChef &&
+      chefAutoOpenedFor.current !== selectedSessionId
+    ) {
+      chefAutoOpenedFor.current = selectedSessionId;
+      setChefNameInput("");
+      setChefCentreInput(schoolCenterId);
+      setChefDialogOpen(true);
+    }
+  }, [isExamBlanc, chefMissing, selectedSessionId, canManageChef, schoolCenterId]);
+
+  function openChefDialog() {
+    setChefNameInput(chefCentreName);
+    setChefCentreInput(selectedSession?.exam_center_id ?? schoolCenterId);
+    setChefDialogOpen(true);
+  }
+
+  async function saveChefCentre() {
+    if (!selectedSessionId) return;
+    const name = chefNameInput.trim();
+    if (!name) {
+      toast.error("Le nom & prénoms du chef de centre sont obligatoires");
+      return;
+    }
+    setSavingChef(true);
+    try {
+      await sessionsApi.updateChefCentre(selectedSessionId, {
+        chef_centre_name: name,
+        exam_center_id: chefCentreInput || undefined,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["sessions", "grades-view"],
+      });
+      toast.success("Chef de centre enregistré", {
+        description:
+          "Son nom apparaîtra automatiquement dans la case « Le Directeur » des synthèses et relevés de notes de cet examen blanc.",
+      });
+      setChefDialogOpen(false);
+    } catch (e) {
+      toast.error("Échec de l'enregistrement", {
+        description: e instanceof Error ? e.message : "Réessayez…",
+      });
+    } finally {
+      setSavingChef(false);
+    }
+  }
+
+  // Libellé du centre d'examen choisi (bannière + formulaire)
+  const chefCentreLabel = (() => {
+    const id = selectedSession?.exam_center_id;
+    if (!id) return "";
+    return examCenters.find((c) => c.id === id)?.name ?? "";
+  })();
+
   // Effacement d'une cellule : note en attente → abandon ; note en base →
   // suppression serveur (DeleteGrade, moyennes recalculées) + retrait du
   // cache local (la moyenne live retombe immédiatement).
@@ -714,7 +823,7 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
                     const c = SESSION_STATUS_CONFIG[s.status as keyof typeof SESSION_STATUS_CONFIG];
                     return (
                       <SelectItem key={s.id} value={s.id}>
-                        {monthLabel(s.month)} {s.year} — {s.school_name ?? "École"} ({c.label})
+                        {monthLabel(s.month)} {s.year} — {s.school_name ?? "École"} — {evalTypeLabel(s.eval_type)} N°{s.eval_number} ({c.label})
                       </SelectItem>
                     );
                   })}
@@ -789,8 +898,56 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
         </Card>
       )}
 
-      {/* Grille de saisie (seulement si session sélectionnée — cascade) */}
-      {selectedSessionId && (
+      {/* === EXAMEN BLANC — chef de centre ===
+          - identité manquante + rôle autorisé : carte de blocage AVANT la
+            saisie (le formulaire s'ouvre aussi automatiquement) ;
+          - identité enregistrée : bannière verte nominative + bouton modifier. */}
+      {selectedSession && isExamBlanc && chefMissing && canManageChef && (
+        <Card className="border-dashed border-amber-300 bg-amber-50/60">
+          <CardContent className="py-6 text-center">
+            <UserCog className="w-8 h-8 mx-auto mb-3 text-amber-600" />
+            <p className="text-sm font-medium text-foreground">
+              Examen Blanc — identifiez le chef de centre avant la saisie des notes
+            </p>
+            <p className="text-xs text-muted-foreground mt-1 max-w-lg mx-auto">
+              Le chef de centre écrit son nom &amp; prénoms et choisit son centre
+              d&apos;examen — son nom s&apos;inscrira automatiquement dans la case
+              «&nbsp;Le Directeur&nbsp;» des synthèses et relevés de notes (module
+              Résultats), et les notes saisies alimentent les fichiers CM2.
+            </p>
+            <Button size="sm" className="mt-4" onClick={openChefDialog}>
+              <UserCog className="w-4 h-4 mr-1.5" />
+              Renseigner le chef de centre
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+      {selectedSession && isExamBlanc && !chefMissing && (
+        <Card className="border-emerald-200 bg-emerald-50">
+          <CardContent className="py-3 flex flex-wrap items-center gap-2.5">
+            <UserCog className="w-4 h-4 shrink-0 text-emerald-600" />
+            <p className="text-sm text-emerald-800 flex-1 min-w-[240px]">
+              <span className="font-medium">Examen Blanc — Chef de centre : {chefCentreName}</span>
+              {chefCentreLabel && (
+                <span className="text-emerald-700"> · Centre d&apos;examen : {chefCentreLabel}</span>
+              )}
+              <span className="block text-xs text-emerald-700 mt-0.5">
+                Nom inscrit automatiquement dans la case « Le Directeur » des synthèses et relevés de cette session.
+              </span>
+            </p>
+            {canManageChef && sessionStatus !== "validated" && (
+              <Button variant="outline" size="sm" onClick={openChefDialog}>
+                Modifier
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Grille de saisie (seulement si session sélectionnée — cascade) ;
+          EXAMEN BLANC sans chef de centre identifié : grille bloquée pour
+          les rôles de saisie (le formulaire « chef de centre » d'abord) */}
+      {selectedSessionId && !(chefMissing && canManageChef) && (
         (gradesLoading || !studentsData || !subjectsData) ? (
         <Card>
           <CardContent className="py-16 flex flex-col items-center gap-3 text-muted-foreground">
@@ -1056,6 +1213,111 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
         loading={wiping}
         onConfirm={executeWipe}
       />
+
+      {/* === EXAMEN BLANC — formulaire « Chef de centre » ===
+          Affiché AVANT la saisie des notes : le chef de centre écrit son nom
+          & prénoms et choisit son centre d'examen. Le nom enregistré s'inscrit
+          automatiquement dans la case « Le Directeur » des synthèses et
+          relevés de notes (module Résultats). */}
+      <Dialog
+        open={chefDialogOpen}
+        // Fermé sans enregistrer tant que l'identité manque : la carte de
+        // blocage reste visible (le formulaire ne se rouvre pas en boucle).
+        onOpenChange={setChefDialogOpen}
+      >
+        <DialogContent className="sm:max-w-[460px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <UserCog className="w-5 h-5 text-primary" />
+              Chef de centre — Examen Blanc
+            </DialogTitle>
+            <DialogDescription>
+              {selectedSession && (
+                <>
+                  {evalTypeLabel(selectedSession.eval_type)} N°{selectedSession.eval_number} —{" "}
+                  {monthLabel(selectedSession.month)} {selectedSession.year} — CM2 uniquement.
+                </>
+              )}
+              {" "}
+              Le nom enregistré s&apos;inscrira automatiquement dans la case «&nbsp;Le Directeur&nbsp;»
+              des synthèses et relevés de notes.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-1">
+            <div className="space-y-1.5">
+              <Label htmlFor="chef-centre-name">
+                Nom &amp; prénoms du chef de centre <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="chef-centre-name"
+                value={chefNameInput}
+                onChange={(e) => setChefNameInput(e.target.value)}
+                placeholder="Ex : KOUAMÉ Jean-Marc"
+                maxLength={120}
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !savingChef) {
+                    e.preventDefault();
+                    void saveChefCentre();
+                  }
+                }}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="chef-centre-select">Centre d&apos;examen</Label>
+              <Select
+                value={chefCentreInput}
+                onValueChange={setChefCentreInput}
+                disabled={savingChef}
+              >
+                <SelectTrigger id="chef-centre-select" className="w-full">
+                  <SelectValue
+                    placeholder={
+                      examCenters.length === 0
+                        ? "Aucun centre créé (module Écoles)"
+                        : "Choisir le centre d'examen…"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  {examCenters.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground">
+                Les centres d&apos;examens se créent dans le module Écoles. Les
+                écoles rattachées au centre choisi se retrouvent groupées dans
+                le fichier CM2 correspondant.
+              </p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setChefDialogOpen(false)}
+              disabled={savingChef}
+            >
+              Annuler
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void saveChefCentre()}
+              disabled={savingChef || !chefNameInput.trim()}
+            >
+              {savingChef ? (
+                <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+              ) : (
+                <Check className="w-4 h-4 mr-1.5" />
+              )}
+              Enregistrer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

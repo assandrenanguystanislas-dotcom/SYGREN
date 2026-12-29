@@ -16,9 +16,10 @@ import {
   Search,
   IdCard,
   ArrowLeftRight,
+  UserCog,
 } from "lucide-react";
 
-import { directorsApi, schoolsApi, iepApi } from "@/lib/api";
+import { directorsApi, schoolsApi, iepApi, examCentersApi } from "@/lib/api";
 import { SchoolCombobox } from "@/components/school-combobox";
 import { EntityCombobox } from "@/components/entity-combobox";
 // Task 53 — plage « Changement d'école » (transfert inter-établissements)
@@ -52,6 +53,9 @@ interface FormData {
   phone: string;
   password: string;
   school_id: string;
+  // Chef de centre (examens blancs) : "" = aucun — envoyé UNIQUEMENT par
+  // l'admin / l'Admin IEP (le directeur ne peut pas se nommer lui-même).
+  exam_center_id: string;
   personnel: PersonnelDossier;
 }
 
@@ -61,6 +65,7 @@ const EMPTY: FormData = {
   phone: "",
   password: "",
   school_id: "",
+  exam_center_id: "",
   personnel: {},
 };
 
@@ -96,6 +101,13 @@ export function DirectorsView() {
     queryFn: iepApi.list,
     enabled: isAdmin,
   });
+  // Centres d'examen : désignation « chef de centre » des examens blancs
+  // (badge de la carte + champ du dialog — admin / Admin IEP).
+  const { data: centersData } = useQuery({
+    queryKey: ["exam-centers", "directors-view"],
+    queryFn: examCentersApi.list,
+  });
+  const examCenters = centersData?.exam_centers ?? [];
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<DirectorWithDetails | null>(null);
@@ -132,6 +144,10 @@ export function DirectorsView() {
         phone: data.phone || null,
         password: data.password || undefined,
         school_id: data.school_id || null,
+        // Chef de centre : envoyé UNIQUEMENT par l'admin / l'Admin IEP —
+        // "" = retrait de la désignation (l'absence du champ = inchangé,
+        // le directeur qui s'auto-modifie ne touche jamais à ce champ).
+        ...(isStaffAdmin ? { exam_center_id: data.exam_center_id } : {}),
         personnel: data.personnel, // dossier toujours envoyé (mise à jour complète)
       }),
     {
@@ -158,6 +174,7 @@ export function DirectorsView() {
       phone: d.phone ?? "",
       password: "",
       school_id: d.school_id ?? "",
+      exam_center_id: d.exam_center_id ?? "",
       personnel: personnelOf(d),
     });
     setEditing(d);
@@ -408,6 +425,14 @@ export function DirectorsView() {
                           <MapPin className="w-3 h-3" /> IEP {d.iep_name}
                         </p>
                       )}
+                      {d.exam_center_id && (
+                        <p className="flex items-center gap-1.5 font-medium text-primary">
+                          <UserCog className="w-3 h-3" />
+                          Chef de centre :{" "}
+                          {examCenters.find((c) => c.id === d.exam_center_id)?.name ??
+                            "centre d'examen"}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1">
@@ -528,6 +553,34 @@ export function DirectorsView() {
               />
               <p className="text-[11px] text-muted-foreground">
                 Un seul directeur actif par école.
+              </p>
+            </div>
+          )}
+          {/* === Chef de centre (examens blancs) — édition, admin/Admin IEP ===
+              Le directeur désigné CHEF DE CENTRE d'un centre d'examen ne
+              voit dans les FICHIERS CM2 que les écoles de son centre. */}
+          {isStaffAdmin && editing && (
+            <div className="space-y-1.5">
+              <Label htmlFor="director-exam-center" className="flex items-center gap-1.5">
+                <UserCog className="w-3.5 h-3.5" />
+                Chef de centre (examens blancs)
+              </Label>
+              <select
+                id="director-exam-center"
+                value={form.exam_center_id}
+                onChange={(e) => setForm({ ...form, exam_center_id: e.target.value })}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <option value="">— Non désigné chef de centre —</option>
+                {examCenters.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.school_count} école(s))
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-muted-foreground">
+                Le chef de centre ne voit dans les fichiers CM2 que les écoles
+                de son centre. Les centres d&apos;examens se créent dans le module Écoles.
               </p>
             </div>
           )}

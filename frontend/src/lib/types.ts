@@ -186,6 +186,11 @@ export interface User extends PersonnelDossier {
   active: boolean;
   must_change_password?: boolean;
   service?: string;
+  // === Chef de centre (examens blancs) ===
+  // Désignation administrative : centre d'examen dont l'utilisateur est CHEF
+  // DE CENTRE — il ne voit dans les FICHIERS CM2 que les écoles de son
+  // centre. NULL = périmètre standard du rôle.
+  exam_center_id?: string | null;
   // v2 — Portail Parent : matricule de l'enfant (pré-remplit la recherche)
   child_matricule?: string | null;
   // v5 (session 26) — SECTEUR D'ECOLES du conseiller (users.sector_id) :
@@ -411,6 +416,12 @@ export interface EvaluationSession {
   open_at: string | null;
   close_at: string | null;
   auto_open: boolean;
+  // === Examens blancs — chef de centre ===
+  // Identité recueillie par le formulaire affiché AVANT la saisie des notes :
+  // le nom s'inscrit automatiquement dans la case « Le Directeur » des
+  // synthèses et relevés de notes de cette session (module Résultats).
+  chef_centre_name?: string;
+  exam_center_id?: string | null;
   // Métadonnées d'annulation (renseignées si status === "cancelled")
   cancel_reason?: string;
   cancelled_by?: string | null;
@@ -783,6 +794,11 @@ export interface Cm2Round {
   year: number;
   number: number; // N° de composition (eval_number du module Évaluations)
   notated: number; // élèves CM2 déjà notés (au moins 1 matière)
+  // Type du round : les COMPOSITIONS et les EXAMENS BLANCS forment des
+  // rounds distincts (« toutes les notes saisies se retrouvent aussi dans
+  // les fichiers CM2 » — jamais de mélange). Absent (rounds historiques) =
+  // composition.
+  eval_type?: "composition" | "exam_blanc";
 }
 
 export interface Cm2SubjectInfo {

@@ -88,11 +88,16 @@ function fmtNote(n: number | null | undefined): string {
 }
 
 // === Titre du document (3 lignes — miroir de l'Excel, Task 84) ===
-function titleLines(group: Cm2CenterGroup, round: { year: number; number: number }) {
+// COMPOSITIONS et EXAMENS BLANCS : le libellé suit le type du round.
+function titleLines(
+  group: Cm2CenterGroup,
+  round: { year: number; number: number; eval_type?: string },
+) {
+  const evalLabel = round.eval_type === "exam_blanc" ? "EXAMEN BLANC" : "COMPOSITION";
   return [
     `FICHIER CENTRE DE COMPOSITION ${group.centre_name} — ÉLÈVES DE CM2`,
     `IEP ${CM2_IEP_LIB} — CODE IEP : ${CM2_IEP_CODE} — ANNÉE SCOLAIRE ${round.year}-${round.year + 1}`,
-    `COMPOSITION N°${round.number} — notes issues du module Évaluations — C1 = (exploitation + eveil + orthographe + math) / 8,5`,
+    `${evalLabel} N°${round.number} — notes issues du module Évaluations — C1 = (exploitation + eveil + orthographe + math) / 8,5`,
   ];
 }
 
@@ -181,11 +186,13 @@ export function Cm2FileDocument({
   year,
   number,
   centre,
+  evalType,
   onClose,
 }: {
   year: number;
   number: number;
   centre: string; // id du centre de composition ou « hors » (HORS CENTRE)
+  evalType: "composition" | "exam_blanc"; // type du round (défaut composition)
   onClose: () => void;
 }) {
   const role = usePrintRole();
@@ -194,8 +201,8 @@ export function Cm2FileDocument({
   const [exporting, setExporting] = useState<"doc" | "xlsx" | null>(null);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["cm2", "file", year, number],
-    queryFn: () => cm2Api.getFile(year, number),
+    queryKey: ["cm2", "file", year, number, evalType],
+    queryFn: () => cm2Api.getFile(year, number, evalType),
   });
 
   const group: Cm2CenterGroup | null = data

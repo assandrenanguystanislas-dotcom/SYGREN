@@ -362,6 +362,15 @@ func buildReleveData(session models.EvaluationSession, classID string) (ReleveDa
                 directorName = director.FullName
         }
 
+        // 10bis. Examen Blanc — le CHEF DE CENTRE signe le relevé : son nom
+        // (recueilli par le formulaire affiché avant la saisie des notes)
+        // s'inscrit automatiquement dans la case des signatures dédiée aux
+        // directeurs d'école — les écoles du centre composent sous sa
+        // responsabilité.
+        if session.EvalType == "exam_blanc" && session.ChefCentreName != "" {
+                directorName = session.ChefCentreName
+        }
+
         // 10b. Nom du maître de la classe — résolution PARTAGÉE (l'utilisateur
         // affecté à la classe, quel que soit son rôle — un directeur peut
         // tenir une classe ; à défaut repli sur le COURS TENU du dossier du

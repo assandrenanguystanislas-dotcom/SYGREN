@@ -44,7 +44,14 @@ type User struct {
         // v5 (session 26) — Secteur d'écoles du CONSEILLER (affectation via
         // PUT /api/sectors/{id}/conseillers). NULL pour tous les autres rôles
         // (le directeur / l'adjoint sont rattachés à une école via SchoolID).
-        SectorID           *string `gorm:"type:text" json:"sector_id,omitempty"` // conseiller : son secteur
+        SectorID *string `gorm:"type:text" json:"sector_id,omitempty"` // conseiller : son secteur
+        // === Chef de centre — Examens blancs ===
+        // Désignation administrative : l'utilisateur (typiquement un directeur)
+        // nommé CHEF DE CENTRE d'un centre d'examen (table exam_centers). Un
+        // utilisateur avec un centre affecté ne voit dans les FICHIERS CM2 que
+        // les écoles de SON centre (« le chef de centre voit uniquement son
+        // centre »). NULL = périmètre standard du rôle.
+        ExamCenterID *string `gorm:"type:text" json:"exam_center_id,omitempty"`
         Active             bool    `gorm:"default:true" json:"active"`
         MustChangePassword bool    `gorm:"default:false" json:"must_change_password"` // temp password → user must change on first login
         Service            string  `gorm:"type:text" json:"service,omitempty"`        // service au sein de l'IEP (ex: "Examen & Concours", "Statistique") — pour les Admins IEP
@@ -417,6 +424,16 @@ type EvaluationSession struct {
         OpenAt     *time.Time `gorm:"type:timestamp" json:"open_at"`
         CloseAt    *time.Time `gorm:"type:timestamp" json:"close_at"`
         AutoOpen   bool       `gorm:"default:false" json:"auto_open"`
+        // === Examens Blancs — Chef de centre ===
+        // Avant la saisie des notes d'un examen blanc, un formulaire recueille
+        // l'identité du chef de centre (nom & prénoms) et son centre d'examen
+        // (table exam_centers — les centres groupent les écoles). Le nom du
+        // chef de centre remplace automatiquement celui du directeur dans la
+        // case « Le Directeur » des documents du module Résultats (synthèses
+        // et relevés de notes). Laissons vide = documents signés par le
+        // directeur de l'école, comportement historique.
+        ChefCentreName string  `gorm:"type:text;default:''" json:"chef_centre_name"`
+        ExamCenterID   *string `gorm:"type:text" json:"exam_center_id,omitempty"`
         // Champs d'annulation (soft cancel — pas de hard delete pour préserver l'audit)
         CancelReason string     `gorm:"type:text" json:"cancel_reason,omitempty"`
         CancelledBy  *string    `gorm:"type:text" json:"cancelled_by,omitempty"`

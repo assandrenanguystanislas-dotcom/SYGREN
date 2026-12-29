@@ -104,12 +104,14 @@ export function Cm2FilesView() {
   // IEP (print-guard) — la route /cm2-file-doc applique la politique
   // complète (Word réservé au Super Admin).
   const canPrint = canPrintInternal(user?.role);
-  const [roundKey, setRoundKey] = useState<string>(""); // « année-N° »
+  const [roundKey, setRoundKey] = useState<string>(""); // « année-N°-type » (type = composition | exam_blanc)
   const [centreFilter, setCentreFilter] = useState<string>("all");
   const [exporting, setExporting] = useState(false);
 
-  // Rounds de composition détectés dans le module Évaluations — les
-  // comptes « noté(s) » suivent les saisies des écoles en continu.
+  // Rounds de COMPOSITIONS et d'EXAMENS BLANCS détectés dans le module
+  // Évaluations (« toutes les notes saisies se retrouvent aussi dans les
+  // fichiers CM2 ») — les comptes « noté(s) » suivent les saisies des
+  // écoles en continu. Chaque type garde SES rounds : jamais de mélange.
   const { data: roundsData, isLoading: roundsLoading, refetch: refetchRounds } = useQuery({
     queryKey: ["cm2", "rounds"],
     queryFn: () => cm2Api.listRounds(),
@@ -117,17 +119,19 @@ export function Cm2FilesView() {
   });
   const rounds = roundsData?.rounds ?? [];
 
-  // Round par défaut : la composition la plus récente AVEC notes, sinon la
+  // Round par défaut : l'évaluation la plus récente AVEC notes, sinon la
   // plus récente tout court (rounds triés année DESC, N° DESC par l'API).
   useEffect(() => {
     if (roundKey || rounds.length === 0) return;
     const best = rounds.find((r) => r.notated > 0) ?? rounds[0];
-    setRoundKey(`${best.year}-${best.number}`);
+    setRoundKey(`${best.year}-${best.number}-${best.eval_type ?? "composition"}`);
   }, [rounds, roundKey]);
 
-  const [year, number] = useMemo(() => {
-    const m = roundKey.match(/^(\d+)-(\d+)$/);
-    return m ? [parseInt(m[1], 10), parseInt(m[2], 10)] : [undefined, undefined];
+  const [year, number, roundType] = useMemo(() => {
+    const m = roundKey.match(/^(\d+)-(\d+)-(composition|exam_blanc)$/);
+    return m
+      ? [parseInt(m[1], 10), parseInt(m[2], 10), m[3] as "composition" | "exam_blanc"]
+      : [undefined, undefined, undefined];
   }, [roundKey]);
 
   const {
@@ -137,8 +141,8 @@ export function Cm2FilesView() {
     refetch: refetchFile,
     isFetching: fileFetching,
   } = useQuery({
-    queryKey: ["cm2", "file", year, number],
-    queryFn: () => cm2Api.getFile(year!, number!),
+    queryKey: ["cm2", "file", year, number, roundType],
+    queryFn: () => cm2Api.getFile(year!, number!, roundType),
     enabled: year !== undefined && number !== undefined,
     // P2 audit bande passante : le fichier complet pèse ~0,76 Mo en JSON non
     // compressé — le recharger toutes les 120 s consommait jusqu'à 3,6 Go/mois
@@ -151,7 +155,12 @@ export function Cm2FilesView() {
 
   const subjects = file?.subjects ?? [];
   const notated =
-    rounds.find((r) => r.year === year && r.number === number)?.notated ?? 0;
+    rounds.find(
+      (r) =>
+        r.year === year &&
+        r.number === number &&
+        (r.eval_type ?? "composition") === (roundType ?? "composition"),
+    )?.notated ?? 0;
 
   // === Export Excel par centre de composition ===
   const selectedCentreName =
@@ -170,6 +179,7 @@ export function Cm2FilesView() {
       /* token absent — l'API refusera, la page l'affichera */
     }
     const url = `${window.location.origin}/cm2-file-doc?year=${year}&number=${number}` +
+      `&eval_type=${roundType ?? "composition"}` +
       `&centre=${encodeURIComponent(centreFilter)}&t=${encodeURIComponent(token)}`;
     window.open(url, "_blank");
   }
@@ -248,10 +258,11 @@ export function Cm2FilesView() {
           </div>
 
           <div className="flex flex-wrap items-end gap-3">
-            {/* Composition (round du module Évaluations) */}
+            {/* Évaluation (round du module Évaluations) : COMPOSITIONS et
+                EXAMENS BLANCS — chaque type garde son fichier */}
             <div className="space-y-1.5 flex-1 max-w-[340px] min-w-[220px] min-w-0">
               <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
-                <Database className="w-3 h-3" /> Composition (module Évaluations)
+                <Database className="w-3 h-3" /> Évaluation (module Évaluations)
               </label>
               <Select
                 value={roundKey}
@@ -264,14 +275,17 @@ export function Cm2FilesView() {
                 <SelectTrigger className="w-full overflow-hidden">
                   <SelectValue
                     placeholder={
-                      rounds.length === 0 ? "Aucune composition" : "Choisir une composition…"
+                      rounds.length === 0 ? "Aucune évaluation" : "Choisir une évaluation…"
                     }
                   />
                 </SelectTrigger>
                 <SelectContent>
                   {rounds.map((r) => (
-                    <SelectItem key={`${r.year}-${r.number}`} value={`${r.year}-${r.number}`}>
-                      N°{r.number} — {r.year}
+                    <SelectItem
+                      key={`${r.year}-${r.number}-${r.eval_type ?? "composition"}`}
+                      value={`${r.year}-${r.number}-${r.eval_type ?? "composition"}`}
+                    >
+                      {r.eval_type === "exam_blanc" ? "Examen Blanc" : "Composition"} N°{r.number} — {r.year}
                       {r.notated > 0 ? ` (${r.notated} noté(s))` : " (aucune note)"}
                     </SelectItem>
                   ))}
@@ -385,7 +399,7 @@ export function Cm2FilesView() {
               </span>
               {notated === 0 && (
                 <span className="text-amber-600 font-medium">
-                  Aucune note dans le module Évaluations pour cette composition
+                  Aucune note dans le module Évaluations pour cette évaluation
                 </span>
               )}
             </div>
@@ -406,9 +420,9 @@ export function Cm2FilesView() {
           <CardContent className="py-12 text-center text-muted-foreground">
             <Database className="w-8 h-8 mx-auto mb-3 opacity-40" />
             <p className="text-sm">
-              Aucune composition disponible — ouvrez le module Évaluations et
-              saisissez les notes d&apos;une composition pour voir le fichier CM2
-              se remplir automatiquement.
+              Aucune évaluation disponible — ouvrez le module Évaluations et
+              saisissez les notes d&apos;une composition ou d&apos;un examen blanc
+              pour voir le fichier CM2 se remplir automatiquement.
             </p>
           </CardContent>
         </Card>

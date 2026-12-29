@@ -23,6 +23,9 @@ function Cm2FileDocPageInner() {
   const year = Number(params.get("year") ?? "");
   const number = Number(params.get("number") ?? "");
   const centre = params.get("centre") ?? "";
+  // Type du round : compositions et EXAMENS BLANCS forment des fichiers
+  // distincts (absent = composition — rétrocompatibilité des anciens liens).
+  const evalType = params.get("eval_type") === "exam_blanc" ? "exam_blanc" : "composition";
 
   if (!params.get("year") || !params.get("number") || !centre ||
       !Number.isFinite(year) || !Number.isFinite(number) ||
@@ -49,6 +52,7 @@ function Cm2FileDocPageInner() {
       year={year}
       number={number}
       centre={centre}
+      evalType={evalType}
       onClose={() => window.close()}
     />
   );

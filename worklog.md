@@ -5824,3 +5824,41 @@ Task: FORMULES DE CALCUL VISIBLES DANS LES FICHIERS EXCEL — « mettre les form
 - go build + go vet : 0 erreur ; tsc --noEmit : 0 erreur ; next build : OK.
 - types.ts inchangé (les champs passent par le type inline api.ts — synchronisé : coefficient/coef_sum/pass_threshold).
 - Aucune migration Neon ; aucun changement de calcul backend (les caches = valeurs déjà calculées par le serveur — l'affichage Excel est identique à avant, seul le « comment » devient visible).
+
+---
+Task ID: exam-blancs-chef-centre
+Agent: Main (tutor mode)
+Task: MODULE ÉVALUATION — COMPOSITION / EXAMENS BLANCS + FORMULAIRE « CHEF DE CENTRE » + FICHIERS CM2 + PÉRIMÈTRE CENTRE
+
+### Demande
+« dans le module evaluation, saisie des notes preciser composition ou examens blancs. en ce qui concerne les examens blancs, avant la saisie des notes faire ressortir un formulaire ou on a nom et prenoms et les differents centres d'examens. le chef de centre ecrit son nom et choisit son centre et de façon automatique son nom est inscrit dans la case des noms dediée aux directeurs d'école dans le module resultat, syntheses et releves. toutes les notes saisies se retrouvent aussi dans "les fichiers CM2". le chef de centre voit uniquement son centre »
+
+### État existant (constat)
+- eval_type (composition | exam_blanc | composition_passage) EXISTE déjà : sessions-view (création, « Examen Blanc (CM2) ») + exemptation auto des classes CP1-CM1 (CreateSession, seules les sessions exam_blanc) — « preciser composition ou examens blancs » était déjà en place à la création ; le libellé manquait au SELECT de la GRILLE DE SAISIE.
+- Les documents (synthèse, relevé) résolvent « Le Directeur » = user role=director de l'école (synthese.go ~322 / reports.go ~358) — le nom du chef de centre n'était nulle part.
+- Les FICHIERS CM2 ne se nourrissaient QUE des compositions (cm2RoundFilter : es.eval_type = 'composition') — les notes d'examens blancs n'y arrivaient jamais.
+- exam_centers : table + affectation écoles (schools.exam_center_id) existaient (plan IEPP) ; ListExamCenters ne renvoyait au directeur/enseignant QUE le centre de son école (pas « les différents centres »).
+
+### Backend
+- models.go : EvaluationSession + ChefCentreName (text, default '') + ExamCenterID (*text) — identité du chef de centre portée par la SESSION ; User + ExamCenterID (*text) — désignation administrative CHEF DE CENTRE.
+- sessions.go : CreateSessionRequest + chef_centre_name/exam_center_id (optionnels à la création, refusés hors exam_blanc, centre vérifié) ; NOUVEAU UpdateChefCentre — PUT /api/sessions/{id}/chef-centre : nom obligatoire (trim, 120 max), réservé exam_blanc, statuts draft/open/closed seulement (validated/archived/cancelled verrouillés), RBAC admin + director/teacher de l'école (même convention que la saisie), centre vérifié ("" = aucun) — route posée dans le groupe ModuleGrades write (le formulaire vit dans la GRILLE DE SAISIE, accessible aux adjoint(e)s).
+- synthese.go + reports.go : OVERRIDE — session.EvalType == "exam_blanc" && session.ChefCentreName != "" → directorName = ChefCentreName : le nom du chef de centre s'inscrit AUTOMATIQUEMENT dans la case « Le Directeur » des synthèses ET relevés de notes (PDF/Word/Excel héritent sans toucher aux documents).
+- cm2.go : cm2RoundFilter → eval_type IN ('composition','exam_blanc') ; rounds DÉDUITS PAR TYPE (cm2RoundRef/Row + EvalType, SELECT DISTINCT/GROUP BY + eval_type, tri année>N°>type) ; GetCm2File + paramètre eval_type (défaut composition — rétrocompatibilité des liens/exports existants), existence + requête notes filtrées par type → JAMAIS de mélange composition/examen blanc (cm2GradeNewer intra-type) ; PÉRIMÈTRE CHEF DE CENTRE : user.exam_center_id non nul → scopeSQL « sc.exam_center_id = ? » prioritaire sur le périmètre du rôle (admin/inspector/conseiller/director/teacher) — « le chef de centre voit uniquement son centre ».
+- exam_centers.go : director/teacher → TOUS les centres de l'IEP de leur école (avant : uniquement le centre de leur école) — nécessaire au choix « son centre » parmi LES DIFFÉRENTS CENTRES D'EXAMENS ; admin/conseiller inchangés.
+- directors.go : UpdateDirector + exam_center_id (*string — absent = inchangé, "" = retrait) réservé admin/Admin IEP (le directeur ne peut pas se nommer lui-même), centre vérifié, LogAction user.exam_center_designation.
+- router.go : PUT /api/sessions/{id}/chef-centre dans le groupe grades write.
+- TEST NOUVEAU backend/handlers/cm2_exam_blanc_test.go (TestCm2ExamBlancRoundsAndChefCentreScope) : rounds = 2 types distincts (composition N°1 + examen blanc N°1, même année — notated exact), fichier composition ≠ fichier examen blanc (note 40 vs 35 — aucun mélange), défaut sans paramètre = composition, chef de centre (director, users.exam_center_id=CENTRE BETA) → 1 groupe « CENTRE BETA » uniquement, école du centre ALPHA et son élève invisibles (aucune fuite). PASS.
+
+### Frontend
+- grades-view.tsx (LA demande « avant la saisie des notes faire ressortir un formulaire ») : session exam_blanc sélectionnée → carte de blocage ambre « identifiez le chef de centre avant la saisie » + OUVERTURE AUTOMATIQUE du Dialog (une fois par session, ref) ; Dialog « Chef de centre — Examen Blanc » : nom & prénoms (obligatoire, Entrée = enregistrer) + Centre d'examen (liste examCentersApi — tous les centres de l'IEP pour directeur/enseignant, pré-sélection du centre de l'école quand connu) ; grille DE SAISIE bloquée tant que l'identité manque (rôles de saisie) — l'inspecteur consulte sans blocage ; bannière verte nominative « Chef de centre : X · Centre : Y » + bouton Modifier (jusqu'à validated) ; libellé du SELECT de session précise DÉSORMAIS le type : « {Mois} {année} — {école} — {Composition|Examen Blanc} N°{n} ({statut}) » (« preciser composition ou examens blancs »).
+- cm2-files-view.tsx : sélecteur « Évaluation (module Évaluations) » listant COMPOSITIONS ET EXAMENS BLANCS (« Composition N°1 — 2026 (x noté(s)) » / « Examen Blanc N°1 — ... »), clé de round à 3 segments (année-N°-type), getFile avec eval_type, libellés d'état génériques.
+- cm2-export.ts : cm2CentreFileBase marqueur EB pour exam blanc (FICHIER-CM2-{centre}-EB{n}-{année}.xlsx — les deux types d'un même N° ne partagent jamais un nom) + cm2RoundTypeLabel ; sous-titre Excel « EXAMEN BLANC N°x — notes issues du module Évaluations — C1 = ... ».
+- cm2-file-document.tsx + /cm2-file-doc : prop evalType (paramètre URL eval_type, défaut composition), queryKey distinct, titre « EXAMEN BLANC N°x ».
+- directors-view.tsx : champ « Chef de centre (examens blancs) » dans le dialog d'ÉDITION (admin/Admin IEP — select des centres avec compte d'écoles, « Non désigné » = ""), badge nominatif sur la carte du directeur désigné.
+- types.ts : EvaluationSession.chef_centre_name/exam_center_id, User.exam_center_id, Cm2Round.eval_type ; api.ts : sessionsApi.updateChefCentre, cm2Api.getFile(year, number, evalType?), directorsApi.update exam_center_id.
+
+### Neon (AVANT push)
+- ALTER TABLE evaluation_sessions ADD COLUMN IF NOT EXISTS chef_centre_name text NOT NULL DEFAULT '' ; ADD COLUMN IF NOT EXISTS exam_center_id text ; ALTER TABLE users ADD COLUMN IF NOT EXISTS exam_center_id text (script scripts/migrate_chef_centre.py — idempotent, vérifié : 3 colonnes présentes, 0 session exam_blanc existante → aucun backfill).
+
+### Vérifications
+- go build + go vet + go test ./handlers/ : 0 erreur (test cm2_grouping toujours vert) ; tsc --noEmit : 0 erreur ; next build : OK ; bun tests/subject-order.test.ts + cm2-export-cache.test.ts : TOUS PASSANT (formules/caches Excel intacts).

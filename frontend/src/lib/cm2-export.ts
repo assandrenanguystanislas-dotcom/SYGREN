@@ -68,9 +68,17 @@ function sanitize(name: string): string {
   return name.trim().replace(/\s+/g, "-").replace(/\//g, "-");
 }
 
-/** Base du nom de fichier : FICHIER-CM2-{CENTRE}-S{composition}-{année}.xlsx */
+/** Base du nom de fichier : FICHIER-CM2-{CENTRE}-S{composition}-{année}.xlsx
+ *  (EXAMEN BLANC : marqueur EB — les deux types d'un même N° ne partagent
+ *  jamais un nom de fichier). */
 export function cm2CentreFileBase(round: Cm2Round, centreName: string): string {
-  return `FICHIER-CM2-${sanitize(centreName)}-S${round.number}-${round.year}`;
+  const marker = round.eval_type === "exam_blanc" ? `EB${round.number}` : `S${round.number}`;
+  return `FICHIER-CM2-${sanitize(centreName)}-${marker}-${round.year}`;
+}
+
+/** Libellé du type d'évaluation du fichier (titres des documents). */
+export function cm2RoundTypeLabel(round: Pick<Cm2Round, "eval_type">): string {
+  return round.eval_type === "exam_blanc" ? "EXAMEN BLANC" : "COMPOSITION";
 }
 
 export interface Cm2ExportInput {
@@ -110,6 +118,7 @@ export async function exportCm2CentreExcel(
   const totalStudents = input.schools.reduce((n, s) => n + s.students.length, 0);
 
   // --- 3 lignes de titres fusionnées A:M ---
+  const evalLabel = cm2RoundTypeLabel(input.round);
   const titles = [
     {
       text: `FICHIER CENTRE DE COMPOSITION ${input.centreName} — ÉLÈVES DE CM2`,
@@ -120,7 +129,7 @@ export async function exportCm2CentreExcel(
       size: 11, bold: true, color: "FF00734A", italic: false,
     },
     {
-      text: `COMPOSITION N°${input.round.number} — notes issues du module Évaluations — C1 = (exploitation + eveil + orthographe + math) / 8,5`,
+      text: `${evalLabel} N°${input.round.number} — notes issues du module Évaluations — C1 = (exploitation + eveil + orthographe + math) / 8,5`,
       size: 10, bold: false, color: "FF555555", italic: true,
     },
   ];

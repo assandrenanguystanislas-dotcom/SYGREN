@@ -315,6 +315,12 @@ func New(cfg *config.Config) http.Handler {
                         // segment statique « session » prioritaire sur {id} (chi).
                         r.Delete("/api/grades/session/{sessionID}", handlers.BulkDeleteGrades)
                         r.Delete("/api/grades/{id}", handlers.DeleteGrade)
+                        // Examens blancs : formulaire « Chef de centre » (nom &
+                        // prénoms + centre d'examen) affiché AVANT la saisie des
+                        // notes — même droits que la saisie ; le nom enregistré
+                        // alimente la case « Le Directeur » des synthèses et
+                        // relevés de notes (module Résultats).
+                        r.Put("/api/sessions/{id}/chef-centre", handlers.UpdateChefCentre)
                 })
 
                 // === Barèmes de notation ===
