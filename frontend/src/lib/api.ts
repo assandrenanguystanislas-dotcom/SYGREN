@@ -1650,6 +1650,7 @@ export const pdaApi = {
         note_exploitation?: number | null;
         note_math?: number | null;
         note_dictee?: number | null;
+        note_eveil?: number | null;
       }[];
     },
   ) =>

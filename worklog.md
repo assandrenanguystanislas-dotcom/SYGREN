@@ -5742,3 +5742,58 @@ BulkCreateStudents (POST /api/students/bulk) ne dédoublonnait QUE par matricule
 - bun tests/cm2-export-cache.test.ts + tests/subject-order.test.ts : 0 erreur ; go vet + go test ./handlers/ (count=1) : 0 erreur (suite cm2_grouping_test.go toujours verte) ; tsc --noEmit 0 erreur ; next build OK.
 - Rendu final vérifié VISUELLEMENT : le .xlsx généré par l'UI (téléchargement réel via la vue Fichiers CM2, centre sélectionné) converti par LibreOffice → Total 92/78/122/51/124/127 et C1 10,82/9,18/14,35/6,00/14,59/14,94 affichés en valeurs.
 - Aucune modification backend ni de schéma → rien à synchroniser sur Neon ; aucun changement de calcul (Total/C1 serveur inchangés — seul l'EMBALLAGE Excel gagne son cache).
+
+---
+Task ID: archives-review
+Agent: Main (tutor mode)
+Task: « Revoir les archives » — bouton pour consulter/réimprimer les documents des sessions archivées (module Résultats + module Bulletins)
+
+### Demande
+« il faut permettre de revoir les documents archivés avec un bouton cela faciliterait le travail que l'on veut faire »
+
+### Diagnostic
+- Les sessions archivées étaient INVISIBLES dans les modules Résultats et Bulletins : ListSessions (backend/handlers/sessions.go) exclut archived+cancelled sans paramètre view → une fois archivées (manuel ou cron fin d'année), le classement, la synthèse, le relevé de notes et les bulletins A5 devenaient inaccessibles depuis l'UI.
+- Vérifié : TOUS les endpoints de lecture des documents (GetSessionResults, GetReleveData, ListReleveClasses, computeSessionResults, palmaresStatuses) passent par getSessionForUser qui filtre UNIQUEMENT par périmètre RBAC (school/perimeter) — AUCUN filtre de statut → les sessions archivées sont déjà LISIBLES côté backend. La correction est donc 100% frontend : aucune modification backend nécessaire.
+
+### Implémentation (même pattern dans les deux vues)
+- frontend/src/components/views/results-view.tsx + bulletins-view.tsx :
+  1. État `showArchived` (off par défaut) + requête React Query DÉDIÉE `view: "archived"` avec queryKey séparé et `enabled: hasSchoolSelected && showArchived` → 0 requête supplémentaire tant que le bouton n'est pas activé, le flux actif garde son queryKey d'origine (comportement historique STRICTEMENT inchangé quand off).
+  2. Fusion `useMemo` actives + archivées, tri antéchronologique (année puis mois) — les sessions archivées apparaissent dans le même select de session avec leur libellé « Archivée » (SESSION_STATUS_CONFIG).
+  3. Bouton « Revoir les archives » / « Masquer les archives » dans la barre de filtres (icône Archive, variant default quand actif / outline sinon, badge de comptage quand actif, disabled tant qu'aucune école choisie).
+  4. Bandeau lecture seule (zinc) quand une session archivée est sélectionnée : rappelle que les documents restent consultables/réimprimables mais que les notes ne sont plus modifiables (statut terminal backend inchangé).
+  5. En désactivant le bouton : si la session affichée est une archive, déselection propre (session + filtre classe réinitialisés) pour ne jamais rester sur une session disparue de la liste.
+
+### Vérifications
+- tsc --noEmit : 0 erreur. next build : OK.
+- Les écritures restent bloquées par le backend (statut terminal archived) — aucune régression RBAC ; aucun changement de schéma → rien à synchroniser sur Neon.
+
+---
+Task ID: pda-eveil-dictee
+Agent: Main (tutor mode)
+Task: Plan IEPP (centre) + document officiel — ajout des matières Dictée et Eveil au milieu (module Résultats → onglet Plan d'action IEPP)
+
+### Demande
+« dans le module resultat ajouter dans plan IEPP (centre) et document officiel en plus de exploitation d texte ; dictée et eveil au milieu. »
+
+### Interprétation (boutons existants : « Plan IEPP (centres) » + « Document officiel »)
+- Le **Plan IEPP (centre)** (document réseau « PLAN D'ACTION PLURIANNUEL DE L'IEPP », écoles groupées par centre d'examen, section A) couvrait 2 disciplines : Exploitation de texte + Mathématiques.
+- Le **Document officiel** (fiche par école « SUIVI DU PLAN D'ACTION PLURIANNUEL — RESULTAT DE L'EXAMEN BLANC N°X », tableau 2) couvrait 3 matières : Exploitation de texte, Mathématiques, Dictée.
+- Ajout : **Dictée + Eveil au milieu** dans la section A du plan IEPP ; **Eveil au milieu** au tableau 2 du document officiel (la Dictée y figure déjà). « Eveil au milieu » = la matière « Etude du Milieu » (même alias que le module Fichiers CM2). L'ordre historique des colonnes est conservé : exploitation, math, dictée, eveil — les matières existantes ne changent pas de position. Le plan suit désormais 4 matières partout (grille de saisie, document officiel, plan réseau, suivi pluriannuel).
+
+### Backend
+- models.go : PDAResult.NoteEveil *float64 (json note_eveil) — 4e note des examens blancs. Neon : colonne note_eveil déjà présente (préparation antérieure, 0 ligne) → ALTER TABLE ... ADD COLUMN IF NOT EXISTS idempotent exécuté AVANT push, AutoMigrate no-op.
+- pda.go : pdaSubjectKeys/pdaSubjectLabels/pdaSubjectAliases [3]→[4] (+ aliases eveil : etude du milieu, eveil, eveil au milieu, eveil au milieu de vie) ; pdaSubjectInfosBlanc/Composition → [4] ; pdaSourceRow.Notes [4] ; GetPDAResults (note_eveil + admis_eveil par élève, Admis global = 4 matières) ; SavePDAResults (validation 0..barème sur les 4 notes, upsert note_eveil) ; GetPDASummary (t2 += eveil, Admis global 4 matières) ; GetPDATimeline (subject_maxes/seuils [4], cellules notes/admis [4], AdmisGlobal 4 matières). Compositions : les notes eveil sont DÉRIVÉES automatiquement du module Notes via la matière « Etude du Milieu » (barème réel CE=/30, CM=/50).
+- pda_plan.go : planActionDisciplines [2]→[4] {exploitation, math, dictee, eveil} — la section A du document réseau calcule/imprime désormais les 4 disciplines ; seuils [4] (correction d'un débordement d'index potentiel) ; section B « difficultés » = présents non admis aux 4 matières (définition alignée sur le tableau 3).
+
+### Frontend
+- types.ts : PdaSubjectInfo.key/PdaTimelineSubject.key += "eveil" ; PdaStudentRow += note_eveil/admis_eveil ; PdaSummary.table2 += eveil ; PdaPlanSchoolRow.disciplines += dictee + eveil ; tuples timeline [4].
+- api.ts : saveResults payload += note_eveil.
+- pda-view.tsx : grille de saisie examens blancs — 4e colonne « Eveil au milieu » (input, badge maîtrise, présent auto), Admis global = 4 notes au seuil, dialogues « des 4 notes », légende.
+- pda-document.tsx (document officiel, 3 modèles PDF/Word/Excel) : tableau 2 à 4 matières (EVEIL AU MILIEU en 4e groupe de colonnes Total/Garçons/Filless), textes d'introduction mis à jour.
+- pda-plan-document.tsx (plan IEPP centre, 3 modèles) : section A étendue 14 → 28 colonnes de données (4 disciplines × 7), en-têtes 4 groupes avec séparations épaisses inter-disciplines conservées, DisciplineCells/TotalRowCells/planDiscCells généralisés (constante PLAN_DISCIPLINES), titres de section A mis à jour (… DICTEE, EVEIL AU MILIEU), colonnes Excel élargies (30 colonnes), section B inchangée.
+- pda-timeline-view.tsx + pda-timeline-document.tsx : cellules matrice 4 marques (E M D EM), légendes mises à jour.
+
+### Vérifications
+- go build + go vet + go test ./handlers/ (count=1) : 0 erreur ; tsc --noEmit : 0 erreur ; next build : OK (routes /pda-doc, /pda-plan-doc, /pda-timeline-doc générées).
+- Neon synchronisé AVANT push (ALTER TABLE idempotent — la colonne était déjà en place, 0 ligne pda_results : aucun backfill nécessaire).
+- Données existantes (142 évaluations du plan, toutes compositions 2026 N°1) : la matière Etude du Milieu est notée dans les compositions des écoles → les colonnes Dictée/Eveil du plan et du document officiel se remplissent automatiquement dès le déploiement ; aucun recalcul ni migration de données nécessaire.

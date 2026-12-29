@@ -12,8 +12,9 @@
 //     L'IEPP DABOU-1 »
 //   - Section A (pages 1-2) : NOMBRE D'ELEVES DU CM2 AYANT ATTEINT LE
 //     SEUIL SUFFISANT DE MAÎTRISE EN LECTURE (EXPLOITATION DE TEXTE),
-//     MATHEMATIQUES. Colonnes par discipline : Total | Filles |
-//     Présents (admis) | % Admis | Admis (Filles) | % Admis (Filles).
+//     MATHEMATIQUES, DICTEE, EVEIL AU MILIEU. Colonnes par discipline :
+//     Total | Filles | Présents (admis) | % Admis | Admis (Filles) |
+//     % Admis (Filles).
 //   - Section B (pages 3-4, NOUVELLE PAGE) : ACCROÎTRE LES ACQUIS
 //     SCOLAIRES… — 3 indicateurs × (TOTAL | FILLES), bande grise sur la
 //     ligne d'entête CENTRE/ECOLES (comme le modèle).
@@ -169,26 +170,37 @@ const schoolTd: CSSProperties = {
   borderRight: THICK,
 };
 
-/** Les 14 cellules de données de la section A pour une ligne école.
+/** Les cellules de données de la section A pour une ligne école —
+ *  7 colonnes PAR DISCIPLINE (4 disciplines = 28 colonnes).
  *  Ordre par discipline (Task 37) : Total | Filles (inscrits) |
  *  PRÉSENTS | ADMIS | % Admis | Admis (Filles) | % Admis (Filles).
  *  « Présents » = élèves évalués (au moins une note) ; « Admis » =
  *  présents ayant atteint le seuil ; les % suivent les formules du
  *  modèle (Admis/Inscrits). Une discipline non évaluée (aucune note)
- *  laisse ses 5 cases vides (#DIV/0! du modèle). Première colonne des
- *  MATHÉMATIQUES = séparation épaisse (modèle). */
+ *  laisse ses 5 cases vides (#DIV/0! du modèle). Première colonne de
+ *  chaque discipline HORS exploitation = séparation épaisse (modèle). */
+const PLAN_DISCIPLINES = ["exploitation", "math", "dictee", "eveil"] as const;
+type PlanDiscipline = (typeof PLAN_DISCIPLINES)[number];
+
+const PLAN_DISCIPLINE_LABELS: Record<PlanDiscipline, string> = {
+  exploitation: "EXPLOITATION DE TEXTE",
+  math: "MATHEMATIQUES",
+  dictee: "DICTEE",
+  eveil: "EVEIL AU MILIEU",
+};
+
 function DisciplineCells({
   row,
   discipline,
 }: {
   row: PdaPlanSchoolRow;
-  discipline: "exploitation" | "math";
+  discipline: PlanDiscipline;
 }) {
   const d: PdaPlanDisciplineStats | undefined = row.disciplines?.[discipline];
-  const first = discipline === "math";
-  // Trait épais UNIQUEMENT sur la 1re colonne du groupe MATHÉMATIQUES
+  // Trait épais sur la 1re colonne de chaque groupe HORS exploitation
   // (séparation entre disciplines) — filets fins à l'intérieur (modèle).
-  const tdFirst = first ? { ...tdBase, borderLeft: THICK } : tdBase;
+  const tdFirst =
+    discipline === "exploitation" ? tdBase : { ...tdBase, borderLeft: THICK };
   const assessed = (d?.presents?.total ?? 0) > 0; // au moins une note saisie
   const inscrits = row.inscrits?.total ?? 0;
   const filles = row.inscrits?.filles ?? 0;
@@ -207,14 +219,15 @@ function DisciplineCells({
   );
 }
 
-/** Les 14 cellules de données de la section A pour la ligne TOTAL
+/** Les cellules de données de la section A pour la ligne TOTAL
  *  (fond gris, gras — modèle reçu). Mêmes règles que les lignes écoles :
  *  Présents / Admis distincts, % = formules du modèle, cases vides si la
  *  discipline n'a été évaluée nulle part. */
 function TotalRowCells({ row }: { row: PdaPlanSchoolRow }) {
   const bold: CSSProperties = { ...tdBase, fontWeight: 700, background: TOTAL_BG, color: CI_GREEN_TEXT };
-  const boldMath: CSSProperties = { ...bold, borderLeft: THICK };
-  const pct = (disc: "exploitation" | "math", byFilles: boolean) => {
+  const boldFirst = (discipline: PlanDiscipline): CSSProperties =>
+    discipline === "exploitation" ? bold : { ...bold, borderLeft: THICK };
+  const pct = (disc: PlanDiscipline, byFilles: boolean) => {
     const d = row.disciplines?.[disc];
     const assessed = (d?.presents?.total ?? 0) > 0;
     const denom = byFilles
@@ -224,12 +237,12 @@ function TotalRowCells({ row }: { row: PdaPlanSchoolRow }) {
       ? fmtPct0(byFilles ? d?.pct_admis_filles : d?.pct_admis)
       : "";
   };
-  const admis = (disc: "exploitation" | "math", byFilles: boolean) => {
+  const admis = (disc: PlanDiscipline, byFilles: boolean) => {
     const d = row.disciplines?.[disc];
     const assessed = (d?.presents?.total ?? 0) > 0;
     return assessed ? fmtNum0(byFilles ? d?.admis?.filles : d?.admis?.total) : "";
   };
-  const presents = (disc: "exploitation" | "math") => {
+  const presents = (disc: PlanDiscipline) => {
     const d = row.disciplines?.[disc];
     const assessed = (d?.presents?.total ?? 0) > 0;
     return assessed ? fmtNum0(d?.presents?.total) : "";
@@ -238,18 +251,17 @@ function TotalRowCells({ row }: { row: PdaPlanSchoolRow }) {
     <>
       <td style={bold}>{fmtDocNum(row.inscrits?.total)}</td>
       <td style={bold}>{fmtDocNum(row.inscrits?.filles)}</td>
-      <td style={bold}>{presents("exploitation")}</td>
-      <td style={bold}>{admis("exploitation", false)}</td>
-      <td style={bold}>{pct("exploitation", false)}</td>
-      <td style={bold}>{admis("exploitation", true)}</td>
-      <td style={bold}>{pct("exploitation", true)}</td>
-      <td style={boldMath}>{fmtDocNum(row.inscrits?.total)}</td>
-      <td style={bold}>{fmtDocNum(row.inscrits?.filles)}</td>
-      <td style={boldMath}>{presents("math")}</td>
-      <td style={boldMath}>{admis("math", false)}</td>
-      <td style={bold}>{pct("math", false)}</td>
-      <td style={bold}>{admis("math", true)}</td>
-      <td style={bold}>{pct("math", true)}</td>
+      {PLAN_DISCIPLINES.map((disc) => (
+        <Fragment key={disc}>
+          <td style={boldFirst(disc)}>{fmtDocNum(row.inscrits?.total)}</td>
+          <td style={bold}>{fmtDocNum(row.inscrits?.filles)}</td>
+          <td style={boldFirst(disc)}>{presents(disc)}</td>
+          <td style={boldFirst(disc)}>{admis(disc, false)}</td>
+          <td style={bold}>{pct(disc, false)}</td>
+          <td style={boldFirst(disc)}>{admis(disc, true)}</td>
+          <td style={bold}>{pct(disc, true)}</td>
+        </Fragment>
+      ))}
     </>
   );
 }
@@ -275,7 +287,7 @@ interface PlanExportData {
  *  Admis (Filles) | % Admis (Filles) — mêmes règles que DisciplineCells. */
 function planDiscCells(
   row: PdaPlanSchoolRow,
-  discipline: "exploitation" | "math",
+  discipline: PlanDiscipline,
 ): string[] {
   const d: PdaPlanDisciplineStats | undefined = row.disciplines?.[discipline];
   const assessed = (d?.presents?.total ?? 0) > 0;
@@ -326,7 +338,7 @@ function buildPlanWordHtml(o: PlanExportData): string {
   const tsum =
     `${td}; font-weight:bold; background:#E4F4ED; color:#00734A;`;
 
-  // Section A : lignes écoles groupées par centre + TOTAL
+  // Section A : lignes écoles groupées par centre + TOTAL (4 disciplines)
   const rowsA = o.centers
     .map(
       (c) =>
@@ -338,21 +350,19 @@ function buildPlanWordHtml(o: PlanExportData): string {
                 ? `<td style="${tdc}" rowspan=${c.schools.length}>${esc(c.name)}</td>`
                 : "") +
               `<td style="${tds}">${esc(s.school_name)}</td>` +
-              planDiscCells(s, "exploitation")
-                .map((v) => `<td style="${td}">${v}</td>`)
-                .join("") +
-              planDiscCells(s, "math")
-                .map((v) => `<td style="${td}">${v}</td>`)
-                .join("") +
+              PLAN_DISCIPLINES.map((disc) =>
+                planDiscCells(s, disc)
+                  .map((v) => `<td style="${td}">${v}</td>`)
+                  .join(""),
+              ).join("") +
               `</tr>`,
           )
           .join(""),
     )
     .join("");
-  const gtA = [
-    ...planDiscCells(o.grandTotal, "exploitation"),
-    ...planDiscCells(o.grandTotal, "math"),
-  ]
+  const gtA = PLAN_DISCIPLINES.flatMap((disc) =>
+    planDiscCells(o.grandTotal, disc),
+  )
     .map((v) => `<td style="${tsum}">${v}</td>`)
     .join("");
 
@@ -380,8 +390,7 @@ function buildPlanWordHtml(o: PlanExportData): string {
     .map((v) => `<td style="${tsum}">${v}</td>`)
     .join("");
 
-  const discSubHeaders = ["exploitation", "math"]
-    .map((d, di) =>
+  const discSubHeaders = PLAN_DISCIPLINES.map((d, di) =>
       [
         `Total`,
         `Filles`,
@@ -393,7 +402,7 @@ function buildPlanWordHtml(o: PlanExportData): string {
       ]
         .map(
           (label, k) =>
-            `<th style="${k === 0 && di === 1 ? thB.replace("border:1px", "border-left:2px solid #009E60; border-top:1px solid #009E60; border-right:1px solid #009E60; border-bottom:1px solid #009E60;") : thB}">${label}</th>`,
+            `<th style="${k === 0 && di > 0 ? thB.replace("border:1px", "border-left:2px solid #009E60; border-top:1px solid #009E60; border-right:1px solid #009E60; border-bottom:1px solid #009E60;") : thB}">${label}</th>`,
         )
         .join(""),
     )
@@ -428,10 +437,10 @@ p.section { font-size:12px; margin:4px 0 3px; font-weight:bold; color:#00734A; }
 </tr></table>
 <p style="text-align:center; margin:1px 0 5px;"><span class=titre-ev>${esc(o.evalTitle)}</span></p>
 <div class=bandeau>PLAN D'ACTION PLURIANNUEL DE L'IEPP ${esc((o.iepName || "…………").toUpperCase())}</div>
-<p class=section>A) NOMBRE D'ELEVES DU CM2 AYANT ATTEINT LE SEUIL SUFFISANT DE MA&Icirc;TRISE EN LECTURE (EXPLOITATION DE TEXTE), MATHEMATIQUES.</p>
+<p class=section>A) NOMBRE D'ELEVES DU CM2 AYANT ATTEINT LE SEUIL SUFFISANT DE MA&Icirc;TRISE EN LECTURE (EXPLOITATION DE TEXTE), MATHEMATIQUES, DICTEE, EVEIL AU MILIEU.</p>
 <table class=doc>
-<tr><th style="${thB}; border-right:2px solid #009E60;" rowspan=3>CENTRES<br>D'EXAMENS</th><th style="${thB}; border-right:2px solid #009E60;" rowspan=3>ECOLES</th><th style="${thB}; border-bottom:2px solid #009E60;" colspan=14>DISCIPLINES</th></tr>
-<tr><th style="${thB}; border-bottom:1px solid #009E60;" colspan=7>EXPLOITATION DE TEXTE</th><th style="${thB}; border-bottom:1px solid #009E60; border-left:2px solid #009E60;" colspan=7>MATHEMATIQUES</th></tr>
+<tr><th style="${thB}; border-right:2px solid #009E60;" rowspan=3>CENTRES<br>D'EXAMENS</th><th style="${thB}; border-right:2px solid #009E60;" rowspan=3>ECOLES</th><th style="${thB}; border-bottom:2px solid #009E60;" colspan=28>DISCIPLINES</th></tr>
+<tr>${PLAN_DISCIPLINES.map((disc, di) => `<th style="${thB}; border-bottom:1px solid #009E60;${di > 0 ? " border-left:2px solid #009E60;" : ""}" colspan=7>${PLAN_DISCIPLINE_LABELS[disc]}</th>`).join("")}</tr>
 <tr>${discSubHeaders}</tr>
 ${rowsA}
 <tr><td style="${tsum}; text-align:center;" colspan=2>TOTAL</td>${gtA}</tr>
@@ -466,7 +475,7 @@ async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
       margins: { left: 0.3, right: 0.3, top: 0.45, bottom: 0.45, header: 0.2, footer: 0.2 },
     },
   });
-  ws.columns = [22, 30, ...Array.from({ length: 14 }, () => 8)].map((width) => ({ width }));
+  ws.columns = [22, 30, ...Array.from({ length: 28 }, () => 8)].map((width) => ({ width }));
   const font = (size: number, bold = false, argb?: string, italic = false) => ({
     name: "Arial",
     size,
@@ -481,7 +490,7 @@ async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
   const thick = { style: "medium" as const, color: { argb: "FF009E60" } };
   const BOX = { top: thin, left: thin, bottom: thin, right: thin };
   const merged = (row: number, text: string, size: number, bold = false, italic = false) => {
-    ws.mergeCells(row, 1, row, 16);
+    ws.mergeCells(row, 1, row, 30);
     const c = ws.getCell(row, 1);
     c.value = text;
     c.font = font(size, bold, undefined, italic);
@@ -494,24 +503,25 @@ async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
   merged(4, "REPUBLIQUE DE CÔTE D'IVOIRE — Union-Discipline-Travail", 10, true);
   merged(5, o.evalTitle, 12, true);
   merged(6, `PLAN D'ACTION PLURIANNUEL DE L'IEPP ${(o.iepName || "…………").toUpperCase()}`, 13, true);
-  merged(7, "A) NOMBRE D'ELEVES DU CM2 AYANT ATTEINT LE SEUIL SUFFISANT DE MAÎTRISE EN LECTURE (EXPLOITATION DE TEXTE), MATHEMATIQUES.", 10, true, false);
+  merged(7, "A) NOMBRE D'ELEVES DU CM2 AYANT ATTEINT LE SEUIL SUFFISANT DE MAÎTRISE EN LECTURE (EXPLOITATION DE TEXTE), MATHEMATIQUES, DICTEE, EVEIL AU MILIEU.", 10, true, false);
   ws.getRow(7).alignment = { horizontal: "left", vertical: "middle" };
 
-  // Entêtes section A (rangées 8-10)
+  // Entêtes section A (rangées 8-10) — 4 disciplines × 7 colonnes
   ws.mergeCells(8, 1, 10, 1);
   ws.getCell(8, 1).value = "CENTRES D'EXAMENS";
   ws.mergeCells(8, 2, 10, 2);
   ws.getCell(8, 2).value = "ECOLES";
-  ws.mergeCells(8, 3, 8, 16);
+  ws.mergeCells(8, 3, 8, 30);
   ws.getCell(8, 3).value = "DISCIPLINES";
-  ws.mergeCells(9, 3, 9, 9);
-  ws.getCell(9, 3).value = "EXPLOITATION DE TEXTE";
-  ws.mergeCells(9, 10, 9, 16);
-  ws.getCell(9, 10).value = "MATHEMATIQUES";
+  PLAN_DISCIPLINES.forEach((disc, di) => {
+    ws.mergeCells(9, 3 + di * 7, 9, 9 + di * 7);
+    ws.getCell(9, 3 + di * 7).value = PLAN_DISCIPLINE_LABELS[disc];
+  });
   const subHeads = ["Total", "Filles", "Présents", "Admis", "% Admis", "Admis (Filles)", "% Admis (Filles)"];
-  subHeads.forEach((label, k) => {
-    ws.getCell(10, 3 + k).value = label;
-    ws.getCell(10, 10 + k).value = label;
+  PLAN_DISCIPLINES.forEach((_, di) => {
+    subHeads.forEach((label, k) => {
+      ws.getCell(10, 3 + di * 7 + k).value = label;
+    });
   });
   for (let r = 8; r <= 10; r++) {
     const row = ws.getRow(r);
@@ -544,7 +554,7 @@ async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
       ecole.font = font(9, true);
       ecole.alignment = { horizontal: "left", vertical: "middle" };
       ecole.border = BOX;
-      const cells = [...planDiscCells(s, "exploitation"), ...planDiscCells(s, "math")];
+      const cells = PLAN_DISCIPLINES.flatMap((disc) => planDiscCells(s, disc));
       cells.forEach((v, k) => {
         const cell = ws.getCell(r, 3 + k);
         cell.value = v === "" ? "" : v;
@@ -560,7 +570,7 @@ async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
   ws.mergeCells(r, 1, r, 2);
   const gt = ws.getCell(r, 1);
   gt.value = "TOTAL";
-  const gtCells = [...planDiscCells(o.grandTotal, "exploitation"), ...planDiscCells(o.grandTotal, "math")];
+  const gtCells = PLAN_DISCIPLINES.flatMap((disc) => planDiscCells(o.grandTotal, disc));
   gtCells.forEach((v, k) => {
     const cell = ws.getCell(r, 3 + k);
     cell.value = v;
@@ -859,11 +869,12 @@ export function PdaPlanDocument({
         {/* ================= SECTION A (pages 1-2) ================= */}
         <p style={{ fontSize: "12px", margin: "4px 0 3px", fontWeight: 700, color: CI_GREEN_TEXT }}>
           A) NOMBRE D&apos;ELEVES DU CM2 AYANT ATTEINT LE SEUIL SUFFISANT DE
-          MAÎTRISE EN LECTURE (EXPLOITATION DE TEXTE), MATHEMATIQUES.
+          MAÎTRISE EN LECTURE (EXPLOITATION DE TEXTE), MATHEMATIQUES, DICTEE,
+          EVEIL AU MILIEU.
         </p>
         <table style={{ width: "100%", borderCollapse: "collapse", border: THICK }}>
           <thead>
-            {/* Ligne 1 : CENTRES | ECOLES | DISCIPLINES (2 × 6 colonnes).
+            {/* Ligne 1 : CENTRES | ECOLES | DISCIPLINES (4 × 7 colonnes).
                 rowSpan=3 : l'en-tête comporte 3 lignes. À l'impression la
                 thead n'est PAS répétée (le modèle poursuit les lignes). */}
             <tr>
@@ -875,26 +886,29 @@ export function PdaPlanDocument({
               <th style={{ ...thBase, fontWeight: 700, borderRight: THICK, width: "120px" }} rowSpan={3}>
                 ECOLES
               </th>
-              <th colSpan={14} style={{ ...thBase, borderBottom: THICK }}>
+              <th colSpan={28} style={{ ...thBase, borderBottom: THICK }}>
                 DISCIPLINES
               </th>
             </tr>
             <tr>
-              <th colSpan={7} style={{ ...thBase, borderBottom: THIN }}>
-                EXPLOITATION DE TEXTE
-              </th>
-              <th colSpan={7} style={{ ...thBase, borderBottom: THIN, borderLeft: THICK }}>
-                MATHEMATIQUES
-              </th>
+              {PLAN_DISCIPLINES.map((disc, di) => (
+                <th
+                  key={disc}
+                  colSpan={7}
+                  style={{ ...thBase, borderBottom: THIN, ...(di > 0 ? { borderLeft: THICK } : {}) }}
+                >
+                  {PLAN_DISCIPLINE_LABELS[disc]}
+                </th>
+              ))}
             </tr>
             {/* Ligne 3 : sous-entêtes — Total | Filles | Présents | Admis |
                 % Admis | Admis (Filles) | % Admis (Filles), par discipline
                 (Total/Filles = effectifs INSCRITS ; Présents/Admis distincts
                 — Task 37). */}
             <tr>
-              {["exploitation", "math"].map((d, di) => (
+              {PLAN_DISCIPLINES.map((d, di) => (
                 <Fragment key={d}>
-                  <th style={di === 1 ? { ...thBase, borderLeft: THICK } : thBase}>Total</th>
+                  <th style={di > 0 ? { ...thBase, borderLeft: THICK } : thBase}>Total</th>
                   <th style={thBase}>Filles</th>
                   <th style={thBase}>Présents</th>
                   <th style={thBase}>Admis</th>
@@ -923,8 +937,9 @@ export function PdaPlanDocument({
                       </td>
                     )}
                     <td style={schoolTd}>{s.school_name}</td>
-                    <DisciplineCells row={s} discipline="exploitation" />
-                    <DisciplineCells row={s} discipline="math" />
+                    {PLAN_DISCIPLINES.map((disc) => (
+                      <DisciplineCells key={disc} row={s} discipline={disc} />
+                    ))}
                   </tr>
                 ))}
               </Fragment>
@@ -994,7 +1009,7 @@ export function PdaPlanDocument({
                       )}
                       <td style={schoolTd}>{s.school_name}</td>
                       {/* Difficultés d'apprentissage : CALCULÉES (présents
-                          non admis aux 3 matières) — « 00 » dès que
+                          non admis aux 4 matières) — « 00 » dès que
                           l'évaluation a eu lieu, vide sinon (modèle). */}
                       <td style={tdBase}>
                         {s.has_data ? fmtNum0(s.difficultes?.total) : ""}
@@ -1078,7 +1093,7 @@ export function PdaPlanDocument({
         officiel reçu. Calculs : « Présents (admis) » = élèves ayant atteint le
         seuil ; % Admis = Admis / Inscrits ; % Admis (Filles) = Admises /
         Filles inscrites (formules du modèle) ; difficultés = présents non
-        admis aux 3 matières. Les écoles sans centre d&apos;examen sont
+        admis aux 4 matières. Les écoles sans centre d&apos;examen sont
         exclues (rattachement dans le module Écoles).
       </p>
     </div>

@@ -6,7 +6,7 @@
 // évaluations de l'année (niveaux CE/CM) :
 //   1. Cascade stricte École → Évaluation (composition mensuelle OU examen
 //      blanc) → Classe (CE1/CE2/CM1/CM2)
-//   2. Examen blanc : grille de saisie (Présent + 3 notes, maîtrise en direct)
+//   2. Examen blanc : grille de saisie (Présent + 4 notes, maîtrise en direct)
 //      Composition mensuelle : grille LECTURE SEULE dérivée des notes du
 //      module Notes (aucune double saisie — barèmes réels GradeScale)
 //   3. Document officiel imprimable (page dédiée /pda-doc — pattern
@@ -83,6 +83,7 @@ interface GridRow {
   ex: string;
   math: string;
   dic: string;
+  eve: string;
 }
 
 /** Parse une note saisie : "" → null, sinon nombre (ou NaN → invalide). */
@@ -263,6 +264,7 @@ export function PdaView() {
         ex: s.note_exploitation == null ? "" : String(s.note_exploitation),
         math: s.note_math == null ? "" : String(s.note_math),
         dic: s.note_dictee == null ? "" : String(s.note_dictee),
+        eve: s.note_eveil == null ? "" : String(s.note_eveil),
       };
     }
     return next;
@@ -282,11 +284,17 @@ export function PdaView() {
     if (!cur) return;
     const next = { ...cur, ...patch };
     // Renseigner une note ⇒ l'élève est présumé présent (pratique de saisie)
-    if (patch.ex !== undefined || patch.math !== undefined || patch.dic !== undefined) {
+    if (
+      patch.ex !== undefined ||
+      patch.math !== undefined ||
+      patch.dic !== undefined ||
+      patch.eve !== undefined
+    ) {
       const anyNote =
         parseNote(next.ex) !== null ||
         parseNote(next.math) !== null ||
-        parseNote(next.dic) !== null;
+        parseNote(next.dic) !== null ||
+        parseNote(next.eve) !== null;
       if (anyNote) next.present = true;
     }
     setOverride({ ...base, [studentId]: next });
@@ -303,6 +311,7 @@ export function PdaView() {
           note_exploitation: parseNote(r.ex),
           note_math: parseNote(r.math),
           note_dictee: parseNote(r.dic),
+          note_eveil: parseNote(r.eve),
         })),
       }),
     onSuccess: () => {
@@ -390,7 +399,7 @@ export function PdaView() {
             <ScrollText className="w-4 h-4 text-primary" />
             Plan d&apos;Action Pluriannuel de l&apos;IEPP
             <span className="text-xs font-normal text-muted-foreground">
-              Niveaux CE &amp; CM — Exploitation de texte · Mathématiques · Dictée
+              Niveaux CE &amp; CM — Exploitation de texte · Mathématiques · Dictée · Eveil au milieu
             </span>
           </CardTitle>
         </CardHeader>
@@ -707,11 +716,13 @@ export function PdaView() {
                         ex: "",
                         math: "",
                         dic: "",
+                        eve: "",
                       };
                       const seuils = [
                         subjects[0]?.seuil ?? 0,
                         subjects[1]?.seuil ?? 0,
                         subjects[2]?.seuil ?? 0,
+                        subjects[3]?.seuil ?? 0,
                       ];
                       if (readOnly) {
                         // Composition — données serveur (badges déjà calculés)
@@ -741,6 +752,7 @@ export function PdaView() {
                                 [s.note_exploitation, s.admis_exploitation],
                                 [s.note_math, s.admis_math],
                                 [s.note_dictee, s.admis_dictee],
+                                [s.note_eveil, s.admis_eveil],
                               ] as const
                             ).map(([note, admis], i) => (
                               <Fragment key={subjects[i]?.key ?? i}>
@@ -778,18 +790,21 @@ export function PdaView() {
                       const nEx = parseNote(row.ex);
                       const nMath = parseNote(row.math);
                       const nDic = parseNote(row.dic);
+                      const nEve = parseNote(row.eve);
                       const invalid =
-                        Number.isNaN(nEx) || Number.isNaN(nMath) || Number.isNaN(nDic);
-                      const graded = nEx !== null && nMath !== null && nDic !== null;
+                        Number.isNaN(nEx) || Number.isNaN(nMath) || Number.isNaN(nDic) || Number.isNaN(nEve);
+                      const graded = nEx !== null && nMath !== null && nDic !== null && nEve !== null;
                       const allAdmis =
                         row.present &&
                         graded &&
                         nEx !== null &&
                         nMath !== null &&
                         nDic !== null &&
+                        nEve !== null &&
                         nEx >= seuils[0] &&
                         nMath >= seuils[1] &&
-                        nDic >= seuils[2];
+                        nDic >= seuils[2] &&
+                        nEve >= seuils[3];
                       return (
                         <TableRow
                           key={s.student_id}
@@ -822,6 +837,7 @@ export function PdaView() {
                               ["ex", "exploitation"],
                               ["math", "mathématiques"],
                               ["dic", "dictée"],
+                              ["eve", "eveil au milieu"],
                             ] as const
                           ).map(([key, label], i) => (
                             <Fragment key={key}>
@@ -1023,7 +1039,7 @@ function CreateExamDialog({
           <DialogDescription>
             {kind === "composition"
               ? "La composition mensuelle sera suivie avec les notes déjà saisies dans le module Notes (aucune double saisie)."
-              : `Le numéro N°${nextNumber} sera attribué automatiquement pour l'année ${year || currentYear}. Les 3 notes seront saisies ici.`}
+              : `Le numéro N°${nextNumber} sera attribué automatiquement pour l'année ${year || currentYear}. Les 4 notes seront saisies ici.`}
             {" "}Le plan d&apos;action suit les élèves de CE et CM.
           </DialogDescription>
         </DialogHeader>
@@ -1045,7 +1061,7 @@ function CreateExamDialog({
                   Composition mensuelle — notes du module Notes
                 </SelectItem>
                 <SelectItem value="blanc">
-                  Examen blanc — saisie manuelle des 3 notes
+                  Examen blanc — saisie manuelle des 4 notes
                 </SelectItem>
               </SelectContent>
             </Select>

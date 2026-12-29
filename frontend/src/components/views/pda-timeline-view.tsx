@@ -3,10 +3,10 @@
 // === PDA IEPP — Suivi pluriannuel (matrice élève × évaluations) ===
 // 3e onglet du module Résultats. Cœur de l'objectif « pluriannuel » :
 // pour une classe CE/CM et une année, la matrice affiche le niveau d'étude
-// de CHAQUE élève dans les 3 matières désignées (Exploitation de texte,
-// Mathématiques, Dictée) à CHAQUE évaluation du plan — compositions
-// mensuelles (notes dérivées du module Notes) ET examens blancs (saisie
-// manuelle). Agrégats calculés côté serveur (/api/pda/timeline).
+// de CHAQUE élève dans les 4 matières désignées (Exploitation de texte,
+// Mathématiques, Dictée, Eveil au milieu) à CHAQUE évaluation du plan —
+// compositions mensuelles (notes dérivées du module Notes) ET examens
+// blancs (saisie manuelle). Agrégats calculés côté serveur (/api/pda/timeline).
 // Impression A4 paysage 100 % navigateur :
 //   - « Imprimer / PDF » : matrice à l'écran (isolement #pda-timeline)
 //   - « Document officiel » : page dédiée /pda-timeline-doc (en-tête
@@ -52,7 +52,7 @@ function TimelineCellView({ cell }: { cell?: PdaTimelineCell }) {
   }
   return (
     <div className="flex items-center justify-center gap-1.5 tabular-nums">
-      {[0, 1, 2].map((i) => {
+      {[0, 1, 2, 3].map((i) => {
         const note = cell.notes[i];
         if (note == null) {
           return (
@@ -239,7 +239,7 @@ export function PdaTimelineView() {
             </p>
             <p className="text-xs text-muted-foreground mt-1">
               La matrice pluriannuelle affichera le niveau de chaque élève dans
-              les 3 matières désignées, évaluation après évaluation.
+              les 4 matières désignées, évaluation après évaluation.
             </p>
           </CardContent>
         </Card>
@@ -271,7 +271,7 @@ export function PdaTimelineView() {
                 = examens blancs
               </span>
               <span>
-                Matières (E/M/D) :{" "}
+                Matières (E/M/D/EM) :{" "}
                 {subjects.map((s, i) => (
                   <span key={s.key}>
                     {i > 0 && " · "}
@@ -432,7 +432,7 @@ export function PdaTimelineView() {
               <div className="hidden print:block px-4 pb-3 pt-1 text-[9px] text-gray-700">
                 <p>
                   ✓ Admis (note ≥ seuil) · ✕ Non admis · – note absente · abs
-                  absent — Matières (E/M/D) :{" "}
+                  absent — Matières (E/M/D/EM) :{" "}
                   {subjects.map((s, i) => (
                     <span key={s.key}>
                       {i > 0 && " · "}
@@ -445,7 +445,8 @@ export function PdaTimelineView() {
                   ))}
                 </p>
                 <p className="mt-1">
-                  E = Exploitation de texte · M = Mathématiques · D = Dictée —
+                  E = Exploitation de texte · M = Mathématiques · D = Dictée ·
+                  EM = Eveil au milieu —
                   C = composition mensuelle · EB = examen blanc. Seuil de
                   maîtrise : % du barème de chaque évaluation.
                 </p>
@@ -462,7 +463,7 @@ export function PdaTimelineView() {
       {/* Badge d'aide en bas de page (masqué à l'impression) */}
       {data && evaluations.length > 0 && (
         <p className="text-center text-[11px] text-muted-foreground print:hidden">
-          Le pourcentage d&apos;admission (3 matières réunies) est calculé sur
+          Le pourcentage d&apos;admission (4 matières réunies) est calculé sur
           toutes les évaluations du plan de l&apos;année — le niveau d&apos;étude de
           chaque élève se lit colonne par colonne ; les lignes Admis / Non
           admis de chaque colonne sont calculées (admis / présents).

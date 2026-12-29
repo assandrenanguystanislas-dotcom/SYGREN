@@ -11,7 +11,7 @@
 //   - ECOLE : / CLASSE : en gras à gauche (modèle reçu).
 //   - Tableau 1 : Présents / Admis / % Admis × (Total | Filles | Garçons)
 //   - Tableau 2 : maîtrise par matière (Exploitation de texte,
-//     Mathématiques, Dictée) × (Total | Garçons | Filles)
+//     Mathématiques, Dictée, Eveil au milieu) × (Total | Garçons | Filles)
 //   - Tableau 3 : difficultés (calculé) + remédiation (saisissable ici)
 //   - Signatures Le Directeur / L'Inspecteur + nom de l'inspecteur en bas
 //     à droite (comme « DOSSO LACINE » sur le modèle reçu).
@@ -169,7 +169,7 @@ function buildPdaWordHtml(o: PdaExportData): string {
   const tdl =
     "border:1px solid #009E60; padding:3px 6px; font-size:12px; text-align:left; font-weight:bold; color:#00734A;";
 
-  const t2keys = ["exploitation", "math", "dictee"] as const;
+  const t2keys = ["exploitation", "math", "dictee", "eveil"] as const;
   const t1 = `
 <table style="border-collapse:collapse; width:70%; margin-bottom:6px;">
 <tr><td style="border:none; width:26%;"></td><th style="${th}" colspan=3>${esc(o.evalColHeader)}</th></tr>
@@ -181,7 +181,7 @@ function buildPdaWordHtml(o: PdaExportData): string {
 
   const t2 = `
 <table style="border-collapse:collapse; width:100%; margin-bottom:6px;">
-<tr><td style="border:none; width:17%;"></td>${t2keys.map((k) => `<th style="${th}" colspan=3>${k === "exploitation" ? "EXPLOITATION DE TEXTE" : k === "math" ? "MATH&Eacute;MATIQUES" : "DICT&Eacute;E"}</th>`).join("")}</tr>
+<tr><td style="border:none; width:17%;"></td>${t2keys.map((k) => `<th style="${th}" colspan=3>${k === "exploitation" ? "EXPLOITATION DE TEXTE" : k === "math" ? "MATH&Eacute;MATIQUES" : k === "dictee" ? "DICT&Eacute;E" : "EVEIL AU MILIEU"}</th>`).join("")}</tr>
 <tr><td style="border:none;"></td>${t2keys.map(() => `<th style="${th}">TOTAL</th><th style="${th}">GAR&Ccedil;ONS</th><th style="${th}">FILLES</th>`).join("")}</tr>
 <tr><td style="${tdl}">Pr&eacute;sents</td>${t2keys.map((k) => pdaCountCellsHtml(o.table2[k].presents, ["total", "garcons", "filles"], td)).join("")}</tr>
 <tr><td style="${tdl}">Admis</td>${t2keys.map((k) => pdaCountCellsHtml(o.table2[k].admis, ["total", "garcons", "filles"], td)).join("")}</tr>
@@ -314,16 +314,17 @@ async function exportPdaExcelAsync(o: PdaExportData): Promise<void> {
   ws.mergeCells(13, 2, 13, 4);
   dataCell(13, 2, fmtPct(o.table1.pct_admis));
 
-  merged(15, `Le nombre d'élèves du ${o.className} ayant atteint le seuil suffisant de maîtrise en lecture (Exploitation de texte, Mathématiques, Dictée).`, 10);
+  merged(15, `Le nombre d'élèves du ${o.className} ayant atteint le seuil suffisant de maîtrise en lecture (Exploitation de texte, Mathématiques, Dictée, Eveil au milieu).`, 10);
 
-  // Tableau 2 : maîtrise par matière (TOTAL | GARÇONS | FILLES ×3)
+  // Tableau 2 : maîtrise par matière (TOTAL | GARÇONS | FILLES ×4)
   const t2bands: Array<[string, keyof PdaSummary["table2"]]> = [
     ["EXPLOITATION DE TEXTE", "exploitation"],
     ["MATHÉMATIQUES", "math"],
     ["DICTÉE", "dictee"],
+    ["EVEIL AU MILIEU", "eveil"],
   ];
   t2bands.forEach(([label], b) => bandCell(16, 2 + b * 3, 4 + b * 3, label));
-  for (let b = 0; b < 3; b++) {
+  for (let b = 0; b < 4; b++) {
     ["TOTAL", "GARÇONS", "FILLES"].forEach((label, k) =>
       bandCell(17, 2 + b * 3 + k, 2 + b * 3 + k, label),
     );
@@ -693,7 +694,8 @@ export function PdaDocument({
 
         <p style={{ fontSize: "12px", margin: "6px 0", lineHeight: 1.5 }}>
           Le nombre d&apos;élèves du {s.class.name} ayant atteint le seuil suffisant de
-          maîtrise en lecture (Exploitation de texte, Mathématiques, Dictée ).
+          maîtrise en lecture (Exploitation de texte, Mathématiques, Dictée, Eveil
+          au milieu).
         </p>
 
         {/* --- TABLEAU 2 : maîtrise par matière --- */}
@@ -701,15 +703,15 @@ export function PdaDocument({
           <thead>
             <tr>
               <th style={{ ...thStyle, border: "none", width: "17%" }} />
-              {(["exploitation", "math", "dictee"] as const).map((k) => (
+              {(["exploitation", "math", "dictee", "eveil"] as const).map((k) => (
                 <th key={k} style={{ ...thStyle, border: "none" }} colSpan={3}>
-                  {k === "exploitation" ? "EXPLOITATION DE TEXTE" : k === "math" ? "MATHÉMATIQUES" : "DICTÉE"}
+                  {k === "exploitation" ? "EXPLOITATION DE TEXTE" : k === "math" ? "MATHÉMATIQUES" : k === "dictee" ? "DICTÉE" : "EVEIL AU MILIEU"}
                 </th>
               ))}
             </tr>
             <tr>
               <th style={{ ...thStyle, border: "none", width: "17%" }} />
-              {(["exploitation", "math", "dictee"] as const).map((k) => (
+              {(["exploitation", "math", "dictee", "eveil"] as const).map((k) => (
                 <Fragment key={k}>
                   <th style={thStyle}>TOTAL</th>
                   <th style={thStyle}>GARÇONS</th>
@@ -721,19 +723,19 @@ export function PdaDocument({
           <tbody>
             <tr>
               <td style={labelTdStyle}>Présents</td>
-              {(["exploitation", "math", "dictee"] as const).map((k) => (
+              {(["exploitation", "math", "dictee", "eveil"] as const).map((k) => (
                 <CountCells key={`p-${k}`} row={t2[k].presents} order={["total", "garcons", "filles"]} />
               ))}
             </tr>
             <tr>
               <td style={labelTdStyle}>Admis</td>
-              {(["exploitation", "math", "dictee"] as const).map((k) => (
+              {(["exploitation", "math", "dictee", "eveil"] as const).map((k) => (
                 <CountCells key={`a-${k}`} row={t2[k].admis} order={["total", "garcons", "filles"]} />
               ))}
             </tr>
             <tr>
               <td style={labelTdStyle}>% Admis</td>
-              {(["exploitation", "math", "dictee"] as const).map((k) => (
+              {(["exploitation", "math", "dictee", "eveil"] as const).map((k) => (
                 <td key={`pa-${k}`} style={tdStyle} colSpan={3}>
                   {t2[k].presents.total > 0 ? fmtPct(t2[k].pct_admis) : ""}
                 </td>
@@ -741,13 +743,13 @@ export function PdaDocument({
             </tr>
             <tr>
               <td style={labelTdStyle}>Non Admis</td>
-              {(["exploitation", "math", "dictee"] as const).map((k) => (
+              {(["exploitation", "math", "dictee", "eveil"] as const).map((k) => (
                 <CountCells key={`na-${k}`} row={t2[k].non_admis} order={["total", "garcons", "filles"]} />
               ))}
             </tr>
             <tr>
               <td style={labelTdStyle}>% non admis</td>
-              {(["exploitation", "math", "dictee"] as const).map((k) => (
+              {(["exploitation", "math", "dictee", "eveil"] as const).map((k) => (
                 <td key={`pna-${k}`} style={tdStyle} colSpan={3}>
                   {t2[k].presents.total > 0 ? fmtPct(t2[k].pct_non_admis) : ""}
                 </td>

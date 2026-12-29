@@ -4,14 +4,14 @@ package handlers
 //
 // Implémente le document officiel « SUIVI DU PLAN D'ACTION PLURIANNUEL DE
 // L'IEPP » (niveaux CE et CM). Le plan suit TOUTES les évaluations de
-// l'année dans les 3 matières désignées (Exploitation de texte,
-// Mathématiques, Dictée) :
+// l'année dans les 4 matières désignées (Exploitation de texte,
+// Mathématiques, Dictée, Eveil au milieu) :
 //
 //   - kind="composition" : composition mensuelle — les notes sont DÉRIVÉES
 //     du module Notes (EvaluationSession + Grade, barème réel GradeScale du
 //     niveau et de la matière). Grille PDA en lecture seule : aucune double
 //     saisie pour l'enseignant.
-//   - kind="blanc" : examen blanc — saisie manuelle des 3 notes dans le PDA
+//   - kind="blanc" : examen blanc — saisie manuelle des 4 notes dans le PDA
 //     (barème PDA fixe CE=/10, CM=/20).
 //
 // Les tableaux agrégés du document sont calculés côté serveur (source
@@ -70,19 +70,23 @@ func pdaSeuil(exam *models.PDAExam, level string) float64 {
         return float64(pdaMaxScore(level)) * float64(exam.Threshold) / 100
 }
 
-// === Les 3 matières désignées du plan d'action ===
-// Index canoniques dans les tableaux [3] (exploitation, math, dictée).
-var pdaSubjectKeys = [3]string{"exploitation", "math", "dictee"}
+// === Les 4 matières désignées du plan d'action ===
+// Index canoniques dans les tableaux [4] (exploitation, math, dictée,
+// eveil — Eveil au milieu = Etude du Milieu, l'ordre historique des
+// colonnes est conservé : eveil ajouté en fin).
+var pdaSubjectKeys = [4]string{"exploitation", "math", "dictee", "eveil"}
 
-var pdaSubjectLabels = [3]string{"Exploitation de texte", "Mathématiques", "Dictée"}
+var pdaSubjectLabels = [4]string{"Exploitation de texte", "Mathématiques", "Dictée", "Eveil au milieu"}
 
 // Alias de correspondance (noms normalisés : minuscules, sans accents,
 // apostrophes unifiées, espaces réduits). La matière est rapprochée par le
 // NOM exact normalisé — les écoles nomment parfois différemment (Maths…).
-var pdaSubjectAliases = [3][]string{
+// Eveil : mêmes alias que le module Fichiers CM2 (handlers/cm2.go).
+var pdaSubjectAliases = [4][]string{
         {"exploitation de texte", "exploitation des textes"},
         {"mathematiques", "maths"},
         {"dictee", "dictee d'orthographe"},
+        {"etude du milieu", "eveil", "eveil au milieu", "eveil au milieu de vie"},
 }
 
 // pdaAccentReplacer unifie les variantes d'écriture des noms de matières.
@@ -102,7 +106,7 @@ func pdaNormalizeName(s string) string {
         return strings.Join(strings.Fields(s), " ")
 }
 
-// pdaResolvePdaSubjects rapproche les 3 matières désignées avec les
+// pdaResolvePdaSubjects rapproche les 4 matières désignées avec les
 // matières configurées (Subject, liste globale). Retourne une map
 // clé → Subject ; clé absente = matière non notée dans les compositions
 // (le reste du code la traite comme neutre : aucun Admis/Non Admis possible
@@ -144,11 +148,11 @@ type pdaSubjectInfo struct {
         Seuil       float64 `json:"seuil"`     // MaxScore × Threshold %
 }
 
-// pdaSubjectInfosBlanc — barème PDA uniforme pour les 3 matières.
-func pdaSubjectInfosBlanc(level string, threshold int) [3]pdaSubjectInfo {
+// pdaSubjectInfosBlanc — barème PDA uniforme pour les 4 matières.
+func pdaSubjectInfosBlanc(level string, threshold int) [4]pdaSubjectInfo {
         max := float64(pdaMaxScore(level))
         seuil := max * float64(threshold) / 100
-        var out [3]pdaSubjectInfo
+        var out [4]pdaSubjectInfo
         for i, key := range pdaSubjectKeys {
                 out[i] = pdaSubjectInfo{
                         Key: key, Label: pdaSubjectLabels[i],
@@ -160,8 +164,8 @@ func pdaSubjectInfosBlanc(level string, threshold int) [3]pdaSubjectInfo {
 }
 
 // pdaSubjectInfosComposition — barème réel (GradeScale) par matière.
-func pdaSubjectInfosComposition(level string, threshold int, subs map[string]*models.Subject) [3]pdaSubjectInfo {
-        var out [3]pdaSubjectInfo
+func pdaSubjectInfosComposition(level string, threshold int, subs map[string]*models.Subject) [4]pdaSubjectInfo {
+        var out [4]pdaSubjectInfo
         for i, key := range pdaSubjectKeys {
                 info := pdaSubjectInfo{Key: key, Label: pdaSubjectLabels[i]}
                 if s := subs[key]; s != nil {
@@ -179,7 +183,7 @@ func pdaSubjectInfosComposition(level string, threshold int, subs map[string]*mo
 // === Source unifiée des notes (blanc = PDAResult, composition = Grade) ===
 type pdaSourceRow struct {
         Present bool
-        Notes   [3]*float64 // exploitation, math, dictée (nil = non saisie)
+        Notes   [4]*float64 // exploitation, math, dictée, eveil (nil = non saisie)
 }
 
 // pdaLoadBlancSources charge les résultats saisis manuellement pour un lot
@@ -203,7 +207,7 @@ func pdaLoadBlancSources(examIDs []string, studentIDs []string) (map[string]map[
                 }
                 m[res.StudentID] = pdaSourceRow{
                         Present: res.Present,
-                        Notes:   [3]*float64{res.NoteExploitation, res.NoteMath, res.NoteDictee},
+                        Notes:   [4]*float64{res.NoteExploitation, res.NoteMath, res.NoteDictee, res.NoteEveil},
                 }
         }
         return out, nil
@@ -763,7 +767,7 @@ func BackfillPDAExams(w http.ResponseWriter, r *http.Request) {
 // GET /api/pda/exams/{id}/results?class_id=
 // Retourne le roster complet de la classe avec les notes (saisies pour un
 // blanc, dérivées de la session pour une composition) et les flags de
-// maîtrise calculés (admis_exploitation/math/dictee/global).
+// maîtrise calculés (admis_exploitation/math/dictee/eveil/global).
 func GetPDAResults(w http.ResponseWriter, r *http.Request) {
         exam, err := getPDAExamForUser(r, chi.URLParam(r, "id"))
         if err != nil {
@@ -795,7 +799,7 @@ func GetPDAResults(w http.ResponseWriter, r *http.Request) {
 
         // Source des notes selon le kind + barèmes par matière.
         readOnly := exam.Kind == models.PDAKindComposition
-        var subjects [3]pdaSubjectInfo
+        var subjects [4]pdaSubjectInfo
         var source map[string]pdaSourceRow
         if readOnly {
                 subs := pdaResolvePdaSubjects()
@@ -828,9 +832,11 @@ func GetPDAResults(w http.ResponseWriter, r *http.Request) {
                 NoteExploitation  *float64 `json:"note_exploitation"`
                 NoteMath          *float64 `json:"note_math"`
                 NoteDictee        *float64 `json:"note_dictee"`
+                NoteEveil         *float64 `json:"note_eveil"`
                 AdmisExploitation bool     `json:"admis_exploitation"`
                 AdmisMath         bool     `json:"admis_math"`
                 AdmisDictee       bool     `json:"admis_dictee"`
+                AdmisEveil        bool     `json:"admis_eveil"`
                 AdmisGlobal       bool     `json:"admis_global"`
         }
         rows := make([]pdaStudentRow, 0, len(students))
@@ -839,7 +845,7 @@ func GetPDAResults(w http.ResponseWriter, r *http.Request) {
                 adm := func(idx int) bool {
                         return res.Present && res.Notes[idx] != nil && *res.Notes[idx] >= subjects[idx].Seuil
                 }
-                admExp, admMath, admDic := adm(0), adm(1), adm(2)
+                admExp, admMath, admDic, admEve := adm(0), adm(1), adm(2), adm(3)
                 rows = append(rows, pdaStudentRow{
                         StudentID:         s.ID,
                         Matricule:         matriculeOrNA(s.Matricule),
@@ -850,10 +856,12 @@ func GetPDAResults(w http.ResponseWriter, r *http.Request) {
                         NoteExploitation:  res.Notes[0],
                         NoteMath:          res.Notes[1],
                         NoteDictee:        res.Notes[2],
+                        NoteEveil:         res.Notes[3],
                         AdmisExploitation: admExp,
                         AdmisMath:         admMath,
                         AdmisDictee:       admDic,
-                        AdmisGlobal:       admExp && admMath && admDic,
+                        AdmisEveil:        admEve,
+                        AdmisGlobal:       admExp && admMath && admDic && admEve,
                 })
         }
 
@@ -880,7 +888,7 @@ func GetPDAResults(w http.ResponseWriter, r *http.Request) {
 
 // === Saisie en lot des résultats (examens blancs uniquement) ===
 // POST /api/pda/exams/{id}/results
-// {class_id, results: [{student_id, present, note_exploitation?, note_math?, note_dictee?}]}
+// {class_id, results: [{student_id, present, note_exploitation?, note_math?, note_dictee?, note_eveil?}]}
 // Note null = effacer. Validation : élèves de la classe, notes 0..barème.
 // Les compositions mensuelles sont dérivées du module Notes → 400.
 func SavePDAResults(w http.ResponseWriter, r *http.Request) {
@@ -901,6 +909,7 @@ func SavePDAResults(w http.ResponseWriter, r *http.Request) {
                         NoteExploitation *float64 `json:"note_exploitation"`
                         NoteMath         *float64 `json:"note_math"`
                         NoteDictee       *float64 `json:"note_dictee"`
+                        NoteEveil        *float64 `json:"note_eveil"`
                 } `json:"results"`
         }
         if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -944,7 +953,8 @@ func SavePDAResults(w http.ResponseWriter, r *http.Request) {
         for _, item := range req.Results {
                 if !check("exploitation", item.NoteExploitation) ||
                         !check("mathématiques", item.NoteMath) ||
-                        !check("dictée", item.NoteDictee) {
+                        !check("dictée", item.NoteDictee) ||
+                        !check("eveil au milieu", item.NoteEveil) {
                         middleware.JSONError(w, fmt.Sprintf("note invalide : attendu entre 0 et %v (barème %s)", maxScore, cls.Level), http.StatusBadRequest)
                         return
                 }
@@ -967,6 +977,7 @@ func SavePDAResults(w http.ResponseWriter, r *http.Request) {
                                         "note_exploitation": item.NoteExploitation,
                                         "note_math":         item.NoteMath,
                                         "note_dictee":       item.NoteDictee,
+                                        "note_eveil":        item.NoteEveil,
                                         "updated_at":        now,
                                 }).Error; err != nil {
                                         return err
@@ -979,6 +990,7 @@ func SavePDAResults(w http.ResponseWriter, r *http.Request) {
                                         NoteExploitation: item.NoteExploitation,
                                         NoteMath:         item.NoteMath,
                                         NoteDictee:       item.NoteDictee,
+                                        NoteEveil:        item.NoteEveil,
                                 }
                                 if err := tx.Create(&nr).Error; err != nil {
                                         return err
@@ -1078,7 +1090,7 @@ func SavePDARemediation(w http.ResponseWriter, r *http.Request) {
 //     composition : au moins une note dans la session)
 //   - Admis (matière)   = Présent ET note >= seuil de la matière
 //   - Non Admis (matière) = Présent ET note saisie ET note < seuil
-//   - Admis (global)    = Admis dans les 3 matières
+//   - Admis (global)    = Admis dans les 4 matières
 //   - En difficulté     = Présent ET NON admis global
 func GetPDASummary(w http.ResponseWriter, r *http.Request) {
         exam, err := getPDAExamForUser(r, chi.URLParam(r, "id"))
@@ -1110,7 +1122,7 @@ func GetPDASummary(w http.ResponseWriter, r *http.Request) {
         }
 
         readOnly := exam.Kind == models.PDAKindComposition
-        var subjects [3]pdaSubjectInfo
+        var subjects [4]pdaSubjectInfo
         var source map[string]pdaSourceRow
         if readOnly {
                 subs := pdaResolvePdaSubjects()
@@ -1147,6 +1159,7 @@ func GetPDASummary(w http.ResponseWriter, r *http.Request) {
                 "exploitation": {},
                 "math":         {},
                 "dictee":       {},
+                "eveil":        {},
         }
         difficultes := pdaCountRow{}
 
@@ -1167,8 +1180,8 @@ func GetPDASummary(w http.ResponseWriter, r *http.Request) {
                 fille := s.Gender == "F"
                 bump(&t1Presents, fille)
 
-                admis := [3]bool{}
-                for k := 0; k < 3; k++ {
+                admis := [4]bool{}
+                for k := 0; k < 4; k++ {
                         st := t2[pdaSubjectKeys[k]]
                         bump(&st.Presents, fille)
                         admis[k] = res.Notes[k] != nil && *res.Notes[k] >= subjects[k].Seuil
@@ -1179,7 +1192,7 @@ func GetPDASummary(w http.ResponseWriter, r *http.Request) {
                         }
                 }
 
-                if admis[0] && admis[1] && admis[2] {
+                if admis[0] && admis[1] && admis[2] && admis[3] {
                         bump(&t1Admis, fille)
                 } else {
                         bump(&difficultes, fille)
@@ -1282,7 +1295,7 @@ func GetPDASummary(w http.ResponseWriter, r *http.Request) {
 //
 // Directive IEPP : les ADMIS et les NON ADMIS de chaque COLONNE sont
 // calculés côté API (source unique de vérité) — admis = élèves présents
-// ayant atteint le seuil dans LES 3 MATIÈRES (AdmisGlobal), non admis =
+// ayant atteint le seuil dans LES 4 MATIÈRES (AdmisGlobal), non admis =
 // présents n'y parvenant pas (dont notes manquantes), % Admis = Admis /
 // Présents. Le document imprime deux lignes de synthèse par colonne.
 type pdaTimelineEval struct {
@@ -1299,11 +1312,11 @@ type pdaTimelineEval struct {
         SessionStatus string     `json:"session_status,omitempty"`
         Threshold     int        `json:"threshold"`
         ReadOnly      bool       `json:"read_only"`
-        SubjectMaxes  [3]float64 `json:"subject_maxes"`
-        SubjectSeuils [3]float64 `json:"subject_seuils"`
+        SubjectMaxes  [4]float64 `json:"subject_maxes"`
+        SubjectSeuils [4]float64 `json:"subject_seuils"`
         // Totaux de COLONNE (directive IEPP : admis et non admis calculés
         // pour chaque évaluation) — Presents = élèves présents avec au
-        // moins une note saisie, Admis = présents maîtrisant les 3
+        // moins une note saisie, Admis = présents maîtrisant les 4
         // matières, NonAdmis = Presents − Admis, PctAdmis = Admis /
         // Presents (0 si aucune note). Une évaluation sans notes imprime
         // des cases vides (frontend : Presents == 0).
@@ -1315,8 +1328,8 @@ type pdaTimelineEval struct {
 
 type pdaTimelineCell struct {
         Present     bool        `json:"present"`
-        Notes       [3]*float64 `json:"notes"`
-        Admis       [3]bool     `json:"admis"`
+        Notes       [4]*float64 `json:"notes"`
+        Admis       [4]bool     `json:"admis"`
         AdmisGlobal bool        `json:"admis_global"`
 }
 
@@ -1439,7 +1452,7 @@ func GetPDATimeline(w http.ResponseWriter, r *http.Request) {
 
         // Barèmes : composition = GradeScale réel par matière ; blanc = PDA fixe.
         blancMax := float64(pdaMaxScore(cls.Level))
-        subjectsOut := make([]pdaTimelineSubject, 0, 3)
+        subjectsOut := make([]pdaTimelineSubject, 0, 4)
         for i, key := range pdaSubjectKeys {
                 ts := pdaTimelineSubject{
                         Key: key, Label: pdaSubjectLabels[i], MaxBlanc: blancMax,
@@ -1527,7 +1540,7 @@ func GetPDATimeline(w http.ResponseWriter, r *http.Request) {
                                 row = blancSources[e.ID][s.ID]
                         }
                         cell := pdaTimelineCell{Present: row.Present, Notes: row.Notes}
-                        for k := 0; k < 3; k++ {
+                        for k := 0; k < 4; k++ {
                                 var seuil float64
                                 if e.Kind == models.PDAKindComposition && e.SessionID != nil {
                                         max := 0.0
@@ -1540,7 +1553,7 @@ func GetPDATimeline(w http.ResponseWriter, r *http.Request) {
                                 }
                                 cell.Admis[k] = row.Present && row.Notes[k] != nil && *row.Notes[k] >= seuil
                         }
-                        cell.AdmisGlobal = cell.Admis[0] && cell.Admis[1] && cell.Admis[2]
+                        cell.AdmisGlobal = cell.Admis[0] && cell.Admis[1] && cell.Admis[2] && cell.Admis[3]
                         if row.Present {
                                 st.Presents++
                         }
@@ -1548,10 +1561,10 @@ func GetPDATimeline(w http.ResponseWriter, r *http.Request) {
                                 st.AdmisGlobalCount++
                         }
                         // Totaux de colonne : présents avec au moins une
-                        // note (l'évaluation « a eu lieu »), admis = les 3
+                        // note (l'évaluation « a eu lieu »), admis = les 4
                         // matières réunies (même règle que la grille).
                         hasNote := false
-                        for k := 0; k < 3; k++ {
+                        for k := 0; k < 4; k++ {
                                 if row.Notes[k] != nil {
                                         hasNote = true
                                         break

@@ -761,6 +761,8 @@ func (p *PDAExam) BeforeCreate(tx *gorm.DB) error {
 // PDAResult — résultat individuel d'un élève à un examen blanc du plan.
 // Notes = pointeurs : nil = non saisie (affiché « — » et neutre dans les
 // agrégats : un élève présent sans note ne compte ni Admis ni Non Admis).
+// Les 4 matières du plan d'action : exploitation, math, dictée, eveil
+// (Eveil au milieu = Etude du Milieu, rapprochement par nom normalisé).
 type PDAResult struct {
         ID               string    `gorm:"primaryKey;type:text" json:"id"`
         ExamID           string    `gorm:"type:text;uniqueIndex:idx_pda_results_exam_student" json:"exam_id"`
@@ -769,6 +771,7 @@ type PDAResult struct {
         NoteExploitation *float64  `gorm:"type:numeric" json:"note_exploitation,omitempty"`
         NoteMath         *float64  `gorm:"type:numeric" json:"note_math,omitempty"`
         NoteDictee       *float64  `gorm:"type:numeric" json:"note_dictee,omitempty"`
+        NoteEveil        *float64  `gorm:"type:numeric" json:"note_eveil,omitempty"`
         CreatedAt        time.Time `json:"created_at"`
         UpdatedAt        time.Time `json:"updated_at"`
 }

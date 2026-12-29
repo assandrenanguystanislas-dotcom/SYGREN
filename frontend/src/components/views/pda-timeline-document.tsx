@@ -5,7 +5,7 @@
 // en-tête ministériel (bloc + République + armoiries, police Calibri/
 // Carlito — même en-tête que les documents officiels reçus de l'IEPP) +
 // titre normalisé « SUIVI DU PLAN D'ACTION PLURIANNUEL DE L'IEPP » +
-// matrice des niveaux (E/M/D par évaluation) + TOTAUX DE COLONNE
+// matrice des niveaux (E/M/D/EM par évaluation) + TOTAUX DE COLONNE
 // (ADMIS / NON ADMIS calculés — directive IEPP) + signatures. Toutes les
 // données viennent de /api/pda/timeline (source unique de vérité — le
 // document ne recalcule rien). Impression A4 paysage 100 % navigateur
@@ -142,7 +142,7 @@ interface TlExportData {
 /** Cellule matrice en TEXTE compact (Word/Excel) : « ✓ ✕ – » ou « abs ». */
 function tlCellText(cell: PdaTimelineCell | undefined): string {
   if (!cell || !cell.present) return "abs";
-  return [0, 1, 2]
+  return [0, 1, 2, 3]
     .map((i) => {
       if (cell.notes[i] == null) return "–";
       return cell.admis[i] ? "✓" : "✕";
@@ -165,8 +165,8 @@ function buildTlWordHtml(o: TlExportData): string {
 
   const head = [
     `<th style="${th}">N&deg;</th>`,
-    `<th style="${th}; text-align:left;">&Eacute;L&Egrave;VE (E = Exploitation &middot; M = Math&eacute;matiques &middot; D = Dict&eacute;e)</th>`,
-    ...o.evaluations.map((e) => `<th style="${th}">${esc(e.short_label)}<br>E M D</th>`),
+    `<th style="${th}; text-align:left;">&Eacute;L&Egrave;VE (E = Exploitation &middot; M = Math&eacute;matiques &middot; D = Dict&eacute;e &middot; EM = Eveil au milieu)</th>`,
+    ...o.evaluations.map((e) => `<th style="${th}">${esc(e.short_label)}<br>E M D EM</th>`),
     `<th style="${th}">% ADMIS</th>`,
   ].join("");
 
@@ -298,7 +298,7 @@ async function exportTlExcelAsync(o: TlExportData): Promise<void> {
   // Entêtes de la matrice (rangée 8, répétée à l'impression)
   const head = ws.getRow(8);
   head.height = 30;
-  const headValues: Array<string> = ["N°", "ÉLÈVE (E M D)"];
+  const headValues: Array<string> = ["N°", "ÉLÈVE (E M D EM)"];
   o.evaluations.forEach((e) => headValues.push(e.short_label));
   headValues.push("% ADMIS");
   head.values = headValues;
@@ -622,11 +622,11 @@ export function PdaTimelineDocument({
             <tr>
               <th style={{ ...thStyle, border: "none" }} />
               <th style={{ ...thStyle, border: "none", textAlign: "left" }}>
-                (E = Exploitation · M = Mathématiques · D = Dictée)
+                (E = Exploitation · M = Mathématiques · D = Dictée · EM = Eveil au milieu)
               </th>
               {evaluations.map((e) => (
                 <th key={`s-${e.id}`} style={{ ...thStyle, border: "none" }}>
-                  E M D
+                  E M D EM
                 </th>
               ))}
               <th style={{ ...thStyle, border: "none" }} />
@@ -644,7 +644,7 @@ export function PdaTimelineDocument({
                 </td>
                 {evaluations.map((e) => {
                   const cell = st.cells[e.id];
-                  const marks: [string, boolean][] = [0, 1, 2].map((i) => {
+                  const marks: [string, boolean][] = [0, 1, 2, 3].map((i) => {
                     if (!cell || !cell.present) return ["abs", false] as [string, boolean];
                     if (cell.notes[i] == null) return ["–", false] as [string, boolean];
                     return [cell.admis[i] ? "✓" : "✕", cell.admis[i]] as [string, boolean];
@@ -714,7 +714,7 @@ export function PdaTimelineDocument({
         <p style={{ fontSize: "8px", marginTop: "8px", lineHeight: 1.5, color: INK }}>
           <span style={{ fontWeight: 700 }}>✓</span> Admis (note ≥ seuil) ·{" "}
           <span style={{ fontWeight: 700 }}>✕</span> Non admis · – note absente · abs
-          absent. ADMIS = élèves présents atteignant le seuil dans les 3 matières
+          absent. ADMIS = élèves présents atteignant le seuil dans les 4 matières
           ; NON ADMIS = présents n'y parvenant pas ; % Admis = admis / présents
           de la colonne. C = composition mensuelle (notes du module Notes) · EB =
           examen blanc. Seuil de maîtrise : {evaluations[0]?.threshold ?? 50} % du barème
@@ -778,7 +778,7 @@ export function PdaTimelineDocument({
 
       <p className="text-center text-[11px] text-muted-foreground py-4 print:hidden">
         Le suivi pluriannuel se lit colonne par colonne : le niveau d&apos;étude de
-        chaque élève dans les 3 matières désignées, évaluation après évaluation.
+        chaque élève dans les 4 matières désignées, évaluation après évaluation.
         Les lignes ADMIS / NON ADMIS de chaque colonne sont calculées ; à
         l&apos;impression, les lignes ne sont jamais fractionnées entre deux pages.
       </p>

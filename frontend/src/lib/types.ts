@@ -1221,8 +1221,8 @@ export interface UserPasswordRow {
 // Reproduction du document officiel « SUIVI DU PLAN D'ACTION PLURIANNUEL DE
 // L'IEPP ». Le plan suit les compositions mensuelles (notes dérivées du
 // module Notes) ET les examens blancs (saisie manuelle) pour les élèves de
-// CE et CM, dans les 3 matières désignées : Exploitation de texte,
-// Mathématiques, Dictée.
+// CE et CM, dans les 4 matières désignées : Exploitation de texte,
+// Mathématiques, Dictée, Eveil au milieu (Etude du Milieu).
 // Maîtrise : Admis = présent ET note >= barème × seuil % — barème selon la
 // source : blanc = PDA fixe (CE=/10, CM=/20) ; composition = GradeScale réel.
 
@@ -1250,7 +1250,7 @@ export interface PdaExam {
 // niveau et de la matière ; matched=false = matière non notée dans les
 // compositions (aucune dérivation possible — avertissement affiché).
 export interface PdaSubjectInfo {
-  key: "exploitation" | "math" | "dictee";
+  key: "exploitation" | "math" | "dictee" | "eveil";
   label: string;
   matched: boolean;
   subject_id?: string;
@@ -1280,9 +1280,11 @@ export interface PdaStudentRow {
   note_exploitation?: number | null;
   note_math?: number | null;
   note_dictee?: number | null;
+  note_eveil?: number | null;
   admis_exploitation: boolean;
   admis_math: boolean;
   admis_dictee: boolean;
+  admis_eveil: boolean;
   admis_global: boolean;
 }
 
@@ -1290,7 +1292,7 @@ export interface PdaResultsResponse {
   exam: PdaExam;
   // true = composition mensuelle (notes dérivées du module Notes)
   read_only: boolean;
-  // Barème + seuil par matière (ordre : exploitation, math, dictée)
+  // Barème + seuil par matière (ordre : exploitation, math, dictée, eveil)
   subjects: PdaSubjectInfo[];
   class: PdaClassInfo;
   students: PdaStudentRow[];
@@ -1331,7 +1333,7 @@ export interface PdaSummary {
   // Nom du directeur de l'école (signature « Le Directeur » du document
   // officiel, au même niveau que l'inspecteur — Task 37).
   directeur?: string | null;
-  // Barème + seuil par matière (ordre : exploitation, math, dictée)
+  // Barème + seuil par matière (ordre : exploitation, math, dictée, eveil)
   subjects: PdaSubjectInfo[];
   school: { id: string; name: string; code: string };
   iep: PdaIepInfo | null;
@@ -1341,6 +1343,7 @@ export interface PdaSummary {
     exploitation: PdaSubjectStats;
     math: PdaSubjectStats;
     dictee: PdaSubjectStats;
+    eveil: PdaSubjectStats;
   };
   table3: {
     difficultes: PdaCountRow;
@@ -1392,6 +1395,8 @@ export interface PdaPlanSchoolRow {
   disciplines: {
     exploitation: PdaPlanDisciplineStats;
     math: PdaPlanDisciplineStats;
+    dictee: PdaPlanDisciplineStats;
+    eveil: PdaPlanDisciplineStats;
   };
   difficultes: PdaPlanCountTF;
   mise_a_niveau: PdaPlanCountTF;
@@ -1440,10 +1445,10 @@ export interface PdaTimelineEvaluation {
   session_status?: string;
   threshold: number;
   read_only: boolean;
-  subject_maxes: [number, number, number];
-  subject_seuils: [number, number, number];
+  subject_maxes: [number, number, number, number];
+  subject_seuils: [number, number, number, number];
   // Totaux de COLONNE (directive IEPP : admis et non admis calculés pour
-  // chaque évaluation) — présents avec au moins une note, admis = les 3
+  // chaque évaluation) — présents avec au moins une note, admis = les 4
   // matières réunies au-dessus du seuil, non_admis = présents − admis,
   // pct_admis = admis / présents. Presents == 0 → évaluation sans notes
   // (cases vides à l'impression).
@@ -1455,8 +1460,8 @@ export interface PdaTimelineEvaluation {
 
 export interface PdaTimelineCell {
   present: boolean;
-  notes: [number | null, number | null, number | null];
-  admis: [boolean, boolean, boolean];
+  notes: [number | null, number | null, number | null, number | null];
+  admis: [boolean, boolean, boolean, boolean];
   admis_global: boolean;
 }
 
@@ -1473,7 +1478,7 @@ export interface PdaTimelineStudent {
 }
 
 export interface PdaTimelineSubject {
-  key: "exploitation" | "math" | "dictee";
+  key: "exploitation" | "math" | "dictee" | "eveil";
   label: string;
   matched: boolean;
   subject_id?: string;
