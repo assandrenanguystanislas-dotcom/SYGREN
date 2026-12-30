@@ -230,3 +230,54 @@ func TestUpdateChefCentrePropagatesNameToCentre(t *testing.T) {
 		t.Fatalf("schools hors IEP : attendu 403, obtenu %d : %s", recX.Code, recX.Body.String())
 	}
 }
+
+// TestExamBlancCM2NotExempted — régression : l'exemptation automatique des
+// classes non-CM2 d'un examen blanc est PAR CLASSE (Level nil). La classe
+// CM2 porte le même niveau « CM » que le CM1 : une exemption par niveau
+// « CM » frappait aussi le CM2 et aucune note d'examen blanc ne pouvait
+// être saisie (skipped_exempted=15/15 constaté en production). Le CM1 reste
+// exempté par sa classe ; le CM2 n'est PAS exempté et la saisie passe.
+func TestExamBlancCM2NotExempted(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(t.TempDir()+"/exemptcm2.db"), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("ouverture sqlite : %v", err)
+	}
+	if err := db.AutoMigrate(&models.School{}, &models.Class{}, &models.EvaluationSession{}, &models.SessionExemption{}); err != nil {
+		t.Fatalf("automigrate : %v", err)
+	}
+	database.DB = db
+
+	if err := db.Create(&models.School{ID: "sch-x", IEPID: "iep-1", Code: "EPX", Name: "ÉCOLE X"}).Error; err != nil {
+		t.Fatalf("create school : %v", err)
+	}
+	classes := []models.Class{
+		{ID: "cls-cm2", SchoolID: "sch-x", Name: "CM2", Level: "CM", Active: true},
+		{ID: "cls-cm1", SchoolID: "sch-x", Name: "CM1", Level: "CM", Active: true},
+		{ID: "cls-cp1", SchoolID: "sch-x", Name: "CP1", Level: "CP", Active: true},
+	}
+	for _, c := range classes {
+		if err := db.Create(&c).Error; err != nil {
+			t.Fatalf("create class : %v", err)
+		}
+	}
+	if err := db.Create(&models.EvaluationSession{ID: "s-x", SchoolID: "sch-x",
+		EvalType: "exam_blanc", EvalNumber: 1, Year: 2027, Month: 1, Status: "open"}).Error; err != nil {
+		t.Fatalf("create session : %v", err)
+	}
+
+	n := exemptNonCm2Classes("s-x", "sch-x")
+	if n != 2 {
+		t.Fatalf("classes exemptées attendues 2 (CM1 + CP1), obtenu %d", n)
+	}
+	if isExempted("s-x", "cls-cm2", "CM") {
+		t.Fatal("CM2 : exempté — la saisie des notes d'examen blanc est bloquée (bug niveau « CM »)")
+	}
+	if !isExempted("s-x", "cls-cm1", "CM") {
+		t.Fatal("CM1 : attendu exempté (classe non concernée par l'examen blanc)")
+	}
+	if !isExempted("s-x", "cls-cp1", "CP") {
+		t.Fatal("CP1 : attendu exempté (classe non concernée par l'examen blanc)")
+	}
+}

@@ -5894,3 +5894,22 @@ Task: CENTRE = ENSEMBLE D'ÉCOLES — écoles affichées au choix du chef de cen
 
 ### Vérifications
 - go build + go vet + go test ./... : 0 erreur (nouveau test + cm2_exam_blanc + cm2_grouping verts) ; tsc --noEmit : 0 erreur ; next build : OK ; bun tests : TOUS PASSANT.
+
+---
+Task ID: exam-blanc-cm2-non-exempte
+Agent: Main (tutor mode)
+Task: FIX — EXAMEN BLANC : les classes CM2 étaient EXEMPTÉES à tort (aucune note saisissable) — exemptation PAR CLASSE, jamais par niveau
+
+### Constat (test E2E de production de la démonstration « chef de centre »)
+- Session Examen Blanc créée (EPP BODOU, centre BOUBOURY), saisie de 15 notes CM2 → POST /api/grades/bulk renvoie skipped_exempted=15/15 : TOUTES les notes ignorées, « la classe de cet élève est exemptée de cette session ».
+- Cause : CreateSession/BulkCreateSessions exemptent les classes non-CM2 (name != 'CM2') en stockant ClassID ET Level — la classe CM1 porte level='CM', le CM2 AUSSI (niveau 'CM', nom 'CM2') ; isExemptedList ne compare que le NIVEAU (e.Level == level) → l'exemption du CM1 frappait aussi le CM2 → plus aucune note CM2 possible sur un examen blanc.
+
+### Backend
+- sessions.go : NOUVEAU helper exemptNonCm2Classes(sessionID, schoolID) — exemptation PAR CLASSE UNIQUEMENT (ClassID, Level=nil volontairement, motif inchangé) ; utilisé par CreateSession ET BulkCreateSessions (le bloc dupliqué de BulkCreateSessions est supprimé). Le ciblage par NOM « CM2 » est conservé (les classes CM2 de la base s'appellent toutes « CM2 », niveau « CM » — vérifié).
+- TEST NOUVEAU TestExamBlancCM2NotExempted (régression) : CM1+CP1 exemptés (par classe), CM2 NON exempté → isExempted(s, cm2, 'CM') == false. PASS + go test ./... 0 erreur.
+
+### Neon (AVANT push)
+- UPDATE session_exemptions SET level = NULL WHERE reason LIKE 'Examen Blanc réservé au CM2%' AND level IS NOT NULL — 10 lignes corrigées (les 2 sessions Examen Blanc de la démonstration ; aucune autre session exam_blanc n'existait).
+
+### Vérifications
+- go build + go vet + go test ./... : 0 erreur (4 tests exam_blanc verts) ; aucune modification frontend → tsc/next build inchangés.
