@@ -13,6 +13,7 @@ import {
   Calendar,
   School,
   GraduationCap,
+  MapPin,
   ShieldOff,
   Eraser,
   Trash2,
@@ -66,6 +67,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { SchoolCombobox } from "@/components/school-combobox";
 import { ClassCombobox } from "@/components/class-combobox";
+import { EntityCombobox, type ComboItem } from "@/components/entity-combobox";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { cn } from "@/lib/utils";
 
@@ -119,6 +121,10 @@ function fmtPoints(n: number): string {
   if (Number.isInteger(n)) return String(n);
   return n.toFixed(2).replace(/\.?0+$/, "");
 }
+
+// Valeur sentinelle du filtre « Centres d'examens » pour « Hors centre »
+// (Radix Select interdit les SelectItem avec value="").
+const NO_CENTER = "__hors_centre__";
 
 export function GradesGrid({ initialSessionId }: GradesGridProps) {
   const user = useAuthStore((s) => s.user);
@@ -417,7 +423,6 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
   // synthèses et relevés ».
   const isExamBlanc = selectedSession?.eval_type === "exam_blanc";
   const chefCentreName = (selectedSession?.chef_centre_name ?? "").trim();
-  const chefMissing = isExamBlanc && chefCentreName === "";
   // Le formulaire est réservé à ceux qui saisissent les notes (RBAC backend
   // de PUT /chef-centre : admin + director/teacher de l'école) — l'inspecteur
   // consulte sans blocage ni formulaire.
@@ -448,16 +453,35 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
   // n'ouvre pas en boucle — la carte de blocage reste le point d'entrée).
   const chefAutoOpenedFor = useRef<string | null>(null);
 
-  // « le centre regroupe un ensemble d'écoles qui s'affiche lorsque le chef
-  // de centre le choisit » : dès qu'un centre est choisi dans le formulaire,
-  // les écoles rattachées (module Écoles, schools.exam_center_id) s'affichent
-  // sous le sélecteur — et le chef déjà désigné sur le centre est rappelé.
-  const { data: chefCentreSchoolsData } = useQuery({
-    queryKey: ["exam-centers", "schools", chefCentreInput],
-    queryFn: () => examCentersApi.listSchools(chefCentreInput),
-    enabled: chefDialogOpen && chefCentreInput !== "",
+  // === FILTRE « CENTRES D'EXAMENS » (entre École et Classe) ===
+  // « lorsque le chef de centre choisit le centre et écrit son nom, toutes
+  // les écoles de ce centre s'affichent pour la saisie des notes » : le
+  // filtre porte le centre de travail ; dès qu'un centre est choisi ET que
+  // le chef est identifié, le filtre École liste LES ÉCOLES DU CENTRE et le
+  // backend étend la saisie des examens blancs à ces écoles (sessions,
+  // classes, élèves, notes — même centre d'examen uniquement).
+  const [centreFilter, setCentreFilter] = useState("");
+
+  // Écoles du centre choisi — partagées par le filtre « Centres d'examens »
+  // (centreFilter) et le formulaire « Chef de centre » (chefCentreInput,
+  // prioritaire quand la boîte de dialogue est ouverte).
+  const centreContext =
+    chefDialogOpen && chefCentreInput ? chefCentreInput : centreFilter;
+  const { data: centreSchoolsData } = useQuery({
+    queryKey: ["exam-centers", "schools", centreContext],
+    queryFn: () => examCentersApi.listSchools(centreContext),
+    enabled: centreContext !== "",
   });
-  const chefCentreSchools = chefCentreSchoolsData?.schools ?? [];
+  const centreSchools = centreSchoolsData?.schools ?? [];
+  // Chef déjà désigné AU NIVEAU DU CENTRE (mémorisé par le formulaire) —
+  // les sessions des autres écoles du centre sont d'office « identifiées ».
+  const centreChefName = (
+    centreSchoolsData?.exam_center?.chef_centre_name ?? ""
+  ).trim();
+  // Chef EFFECTIF : nom saisi sur la session (prioritaire), sinon chef du
+  // centre — « son nom est inscrit sur tous les relevés de ce centre ».
+  const effectiveChefName = chefCentreName || centreChefName;
+  const chefMissing = isExamBlanc && effectiveChefName === "";
 
   useEffect(() => {
     if (
@@ -474,10 +498,30 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
     }
   }, [isExamBlanc, chefMissing, selectedSessionId, canManageChef, schoolCenterId]);
 
+  // Session déjà identifiée avec un centre → le filtre « Centres d'examens »
+  // suit automatiquement : les écoles du centre s'affichent sans re-choisir
+  // (une session sans centre ne modifie pas le choix courant).
+  useEffect(() => {
+    const cid = selectedSession?.exam_center_id;
+    if (cid) setCentreFilter(cid);
+  }, [selectedSession?.id, selectedSession?.exam_center_id]);
+
   function openChefDialog() {
-    setChefNameInput(chefCentreName);
-    setChefCentreInput(selectedSession?.exam_center_id ?? schoolCenterId);
+    setChefNameInput(effectiveChefName);
+    setChefCentreInput(
+      selectedSession?.exam_center_id ?? (centreFilter || schoolCenterId),
+    );
     setChefDialogOpen(true);
+  }
+
+  // Changement du filtre « Centres d'examens ». Sortie du mode centre
+  // (« Hors centre ») : le directeur revient à SON école (le filtre École
+  // redevient fixe) — même traitement qu'un changement d'école classique.
+  function handleCentreChange(id: string) {
+    setCentreFilter(id);
+    if (id === "" && !needsSchoolSelect && userSchoolId) {
+      void handleSchoolChange(userSchoolId);
+    }
   }
 
   async function saveChefCentre() {
@@ -496,6 +540,10 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
       await queryClient.invalidateQueries({
         queryKey: ["sessions", "grades-view"],
       });
+      // Le centre choisi devient le centre de travail du filtre
+      // « Centres d'examens » — les écoles du centre s'affichent aussitôt
+      // pour la saisie des notes (mode centre).
+      setCentreFilter(chefCentreInput);
       toast.success("Chef de centre enregistré", {
         description:
           "Son nom apparaîtra automatiquement dans la case « Le Directeur » des synthèses et relevés de notes de cet examen blanc.",
@@ -512,10 +560,32 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
 
   // Libellé du centre d'examen choisi (bannière + formulaire)
   const chefCentreLabel = (() => {
-    const id = selectedSession?.exam_center_id;
+    const id = selectedSession?.exam_center_id || centreFilter;
     if (!id) return "";
     return examCenters.find((c) => c.id === id)?.name ?? "";
   })();
+
+  // MODE CENTRE — « toutes les écoles de ce centre s'affichent pour la
+  // saisie des notes » : le filtre École liste les écoles rattachées au
+  // centre choisi (RBAC backend étendu aux examens blancs du même centre).
+  // L'enseignant (adjoint) garde son école figée ; la grille reste bloquée
+  // tant que le chef de centre n'est pas identifié.
+  const centreMode =
+    centreFilter !== "" && isExamBlanc && effectiveChefName !== "" && !isTeacher;
+  const centreSchoolItems: ComboItem[] = useMemo(
+    () =>
+      centreSchools.map((s) => ({
+        value: s.id,
+        label: s.name,
+        keywords: s.code ?? "",
+        right: s.code ? (
+          <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+            {s.code}
+          </span>
+        ) : undefined,
+      })),
+    [centreSchools],
+  );
 
   // Effacement d'une cellule : note en attente → abandon ; note en base →
   // suppression serveur (DeleteGrade, moyennes recalculées) + retrait du
@@ -753,10 +823,29 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
             </div>
           </div>
 
-          {/* === Cascade stricte : École → Classe → Session === */}
+          {/* === Cascade stricte : École → CENTRES D'EXAMENS → Classe → Session ===
+              (le filtre « Centres d'examens » — demandé « entre École et
+              Classe » — devient actif sur les examens blancs) */}
           <div className="flex flex-wrap items-end gap-3">
-            {/* Filtre École (admin/inspector: actif, director/teacher: figé) */}
-            {needsSchoolSelect ? (
+            {/* Filtre École — MODE CENTRE : les écoles DU CENTRE choisi
+                (« toutes les écoles de ce centre s'affichent pour la saisie
+                des notes ») ; sinon admin/inspection choisissent librement,
+                director/teacher restent sur leur école */}
+            {centreMode ? (
+              <div className="space-y-1.5 min-w-[180px] flex-1 max-w-[280px] min-w-0">
+                <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                  <School className="w-3 h-3" /> École
+                </label>
+                <EntityCombobox
+                  items={centreSchoolItems}
+                  value={schoolFilter}
+                  onChange={handleSchoolChange}
+                  placeholder="École du centre…"
+                  emptyText="Aucune école rattachée à ce centre."
+                  groupLabel="Écoles du centre"
+                />
+              </div>
+            ) : needsSchoolSelect ? (
               <div className="space-y-1.5 min-w-[180px] flex-1 max-w-[280px] min-w-0">
                 <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
                   <School className="w-3 h-3" /> École
@@ -782,6 +871,54 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
                 />
               </div>
             )}
+
+            {/* Filtre CENTRES D'EXAMENS — « entre École et Classe » dans la
+                saisie des notes : le chef de centre choisit son centre et
+                écrit son nom (formulaire), et toutes les écoles de ce centre
+                s'affichent pour la saisie des notes (examens blancs). */}
+            <div className="space-y-1.5 min-w-[170px] flex-1 max-w-[240px] min-w-0">
+              <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                <MapPin className="w-3 h-3" /> Centres d&apos;examens
+              </label>
+              <Select
+                value={centreFilter || NO_CENTER}
+                onValueChange={(v) => handleCentreChange(v === NO_CENTER ? "" : v)}
+                disabled={!isExamBlanc || examCenters.length === 0}
+              >
+                <SelectTrigger className="w-full overflow-hidden">
+                  <SelectValue
+                    placeholder={
+                      !isExamBlanc
+                        ? "Examens blancs uniquement"
+                        : examCenters.length === 0
+                          ? "Aucun centre (module Écoles)"
+                          : "Choisir un centre…"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_CENTER}>
+                    — Hors centre d&apos;examen —
+                  </SelectItem>
+                  {examCenters.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.name} ({c.school_count} école{c.school_count > 1 ? "s" : ""})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {isExamBlanc && centreFilter !== "" && (
+                <p className="text-[11px] text-muted-foreground leading-tight">
+                  {centreMode
+                    ? `${centreSchools.length} école(s) du centre — à choisir dans le filtre École`
+                    : effectiveChefName
+                      ? isTeacher
+                        ? "Saisie limitée à votre école et vos classes."
+                        : "Choisissez l'école du centre dans le filtre École."
+                      : "Identifiez le chef de centre pour saisir sur toutes les écoles."}
+                </p>
+              )}
+            </div>
 
             {/* Filtre Classe (désactivé tant que pas d'école) */}
             <div className="space-y-1.5 min-w-[160px] flex-1 max-w-[220px] min-w-0">
@@ -922,7 +1059,8 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
             </p>
             <p className="text-xs text-muted-foreground mt-1 max-w-lg mx-auto">
               Le chef de centre écrit son nom &amp; prénoms et choisit son centre
-              d&apos;examen — son nom s&apos;inscrira automatiquement dans la case
+              d&apos;examen — toutes les écoles du centre s&apos;affichent alors
+              pour la saisie des notes (CM2), son nom s&apos;inscrit dans la case
               «&nbsp;Le Directeur&nbsp;» des synthèses et relevés de notes (module
               Résultats), et les notes saisies alimentent les fichiers CM2.
             </p>
@@ -938,7 +1076,7 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
           <CardContent className="py-3 flex flex-wrap items-center gap-2.5">
             <UserCog className="w-4 h-4 shrink-0 text-emerald-600" />
             <p className="text-sm text-emerald-800 flex-1 min-w-[240px]">
-              <span className="font-medium">Examen Blanc — Chef de centre : {chefCentreName}</span>
+              <span className="font-medium">Examen Blanc — Chef de centre : {effectiveChefName}</span>
               {chefCentreLabel && (
                 <span className="text-emerald-700"> · Centre d&apos;examen : {chefCentreLabel}</span>
               )}
@@ -1309,16 +1447,16 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
               {chefCentreInput && (
                 <div className="rounded-md border bg-muted/40 p-2.5 space-y-1.5">
                   <p className="text-xs font-medium">
-                    Écoles du centre ({chefCentreSchools.length})
+                    Écoles du centre ({centreSchools.length})
                   </p>
-                  {chefCentreSchools.length === 0 ? (
+                  {centreSchools.length === 0 ? (
                     <p className="text-[11px] text-muted-foreground">
                       Aucune école rattachée à ce centre — le rattachement se
                       fait dans le module Écoles.
                     </p>
                   ) : (
                     <div className="flex flex-wrap gap-1">
-                      {chefCentreSchools.map((s) => (
+                      {centreSchools.map((s) => (
                         <span
                           key={s.id}
                           className="rounded border bg-background px-1.5 py-0.5 text-[11px]"

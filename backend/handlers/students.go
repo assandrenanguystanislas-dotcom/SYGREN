@@ -47,7 +47,17 @@ func ListStudents(w http.ResponseWriter, r *http.Request) {
                         jsonResponse(w, http.StatusOK, map[string]interface{}{"students": []interface{}{}, "count": 0})
                         return
                 }
-                query = query.Where("classes.school_id = ?", schoolID)
+                // Saisie des notes du CHEF DE CENTRE : élèves d'une autre école
+                // du MÊME centre d'examen (module Écoles) — « toutes les écoles
+                // de ce centre s'affichent pour la saisie des notes » (examens
+                // blancs). Sans filtre explicite (ou école hors centre) : son
+                // école uniquement.
+                if req := r.URL.Query().Get("school_id"); req != "" && req != schoolID &&
+                        sameExamCenter(schoolID, req) {
+                        query = query.Where("classes.school_id = ?", req)
+                } else {
+                        query = query.Where("classes.school_id = ?", schoolID)
+                }
         case models.RoleConseiller:
                 // v8 (session 40) — correction des inscriptions : les élèves
                 // des écoles de SON secteur (sous-requête IN, même modèle que

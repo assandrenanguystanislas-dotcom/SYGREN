@@ -100,9 +100,20 @@ func getSessionForUser(r *http.Request, sessionID string) (*models.EvaluationSes
                 // accès total (inspector : écoles de son IEP — la session porte
                 // school_id, le périmètre IEP est déjà appliqué en amont)
         case "director":
-                if session.SchoolID != ctxSchoolID(r) {
-                        return nil, fmt.Errorf("accès refusé")
+                if session.SchoolID == ctxSchoolID(r) {
+                        return &session, nil
                 }
+                // Chef de centre — EXAMEN BLANC : « lorsque le chef de centre
+                // choisit le centre et écrit son nom, toutes les écoles de ce
+                // centre s'affichent pour la saisie des notes » — le directeur
+                // d'une école rattachée à un centre d'examen (module Écoles)
+                // accède aussi aux sessions EXAMEN BLANC des autres écoles du
+                // MÊME centre. Les compositions restent dans le périmètre de
+                // chaque école (résolution vide hors exam_blanc).
+                if session.EvalType == "exam_blanc" && sameExamCenter(ctxSchoolID(r), session.SchoolID) {
+                        return &session, nil
+                }
+                return nil, fmt.Errorf("accès refusé")
         case models.RoleConseiller:
                 // v6 (session 34) — consultation des documents de SON secteur : la
                 // session doit appartenir à une école du secteur du conseiller

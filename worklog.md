@@ -5913,3 +5913,39 @@ Task: FIX — EXAMEN BLANC : les classes CM2 étaient EXEMPTÉES à tort (aucune
 
 ### Vérifications
 - go build + go vet + go test ./... : 0 erreur (4 tests exam_blanc verts) ; aucune modification frontend → tsc/next build inchangés.
+
+---
+Task ID: chef-centre-saisie-notes-centre
+Agent: Main (tutor mode)
+Date: 2026-12-31
+Task: « Centres d'examens » dans la SAISIE DES NOTES (entre École et Classe) — « on doit creer "centres d'examens" dans la saisie des notes entre "ecole" et "classe" de sorte que lorsque le chef de centre choisit le centre et ecrit son nom, toutes les ecoles de ce centre s'affichent pour la saisie des notes »
+
+### Contexte
+- Suite directe de chef-centre-ecoles-du-centre (36f88f6) : le formulaire « Chef de centre » affichait les écoles du centre en consultation (chips dans la boîte de dialogue), mais le chef ne pouvait PAS saisir les notes des autres écoles du centre (RBAC director = son école uniquement ; sessions/classes/élèves/notes verrouillés).
+
+### Backend (extension RBAC « chef de centre » — examens blancs du MÊME centre)
+- helpers.go : nouveau `sameExamCenter(schoolA, schoolB)` — vrai si les DEUX écoles sont distinctes et rattachées au même centre (schools.exam_center_id) ; 2 SELECT exam_center_id (faux si école inconnue/sans centre/identique).
+- grades.go `getSessionForUser` (director) : accès refusé → session.SchoolID == ctxSchoolID OU (session exam_blanc ET sameExamCenter) — LA porte unique couvre ListGrades, UpsertGrade, BulkUpsertGrades, DeleteGrade, BulkDeleteGrades, ListExemptions (tous passent par ce helper). Les compositions restent hors du périmètre du chef.
+- sessions.go `ListSessions` (director) : filtre explicite school_id = autre école du MÊME centre → sessions EXAMEN BLANC de cette école uniquement (`school_id = ? AND eval_type = 'exam_blanc'`) ; sans filtre ou hors centre : comportement historique (son école).
+- classes.go `ListClasses` (director) : school_id = autre école du même centre → classes de cette école ; sinon son école.
+- students.go `ListStudents` (director) : même extension (classes.school_id).
+- Sécurité : extension STRICTEMENT limitée au directeur (l'enseignant garde école+classes), au MÊME centre, et aux sessions exam_blanc ; un élève d'une autre école reste refusé sur une session (contrôle élève ∈ école de la session inchangé).
+
+### Frontend (grades-view.tsx)
+- NOUVEAU FILTRE « Centres d'examens » positionné ENTRE « École » et « Classe » dans la cascade de la saisie des notes (icône MapPin) : affiché dès qu'une école est sélectionnée, ACTIVÉ sur les sessions Examen Blanc (désactivé sinon — placeholder « Examens blancs uniquement »), options = centres de l'IEP avec compte d'écoles + item « — Hors centre d'examen — » (sentinelle NO_CENTER, Radix interdit value="").
+- MODE CENTRE : centre choisi (filtre) + chef identifié (nom sur la session OU nom mémorisé au niveau du centre via GET /exam-centers/{id}/schools) → le filtre « École » DEVIENT la liste des écoles du centre (EntityCombobox, recherche par nom/code) pour admin/inspection/directeur (l'enseignant garde son école figée) ; changer d'école recharge sessions (examens blancs de l'école), classes, élèves, notes.
+- Chef EFFECTIF : chefCentreName (session) || centreChefName (exam_centers.chef_centre_name) — chefMissing/bannière verte/formulaire pré-rempli utilisent le nom effectif : identifier le chef UNE fois sur le centre débloque la saisie des sessions d'examen blanc de toutes les écoles du centre.
+- Synchronisations : session.exam_center_id → centreFilter (auto), saveChefCentre → centreFilter (mode centre actif dès l'enregistrement), sortie du mode centre (« Hors centre ») → retour à son école (director). Texte d'aide sous le filtre (N écoles du centre / identification requise / enseignant limité).
+- Carte de blocage mise à jour : « toutes les écoles du centre s'affichent alors pour la saisie des notes (CM2)… ».
+
+### Tests
+- NOUVEAU exam_blanc_centre_saisie_test.go (harness CENTRE GAMMA : écoles A/B rattachées, C sans centre ; CM2 + élèves ; sessions eb-a/eb-b/eb-c/compo-b) :
+  - TestChefDeCentreSaisieToutesLesEcolesDuCentre : directeur A → sessions école B = [eb-b] (exam_blanc seul, PAS compo-b) ; classes école B = [cls-b] ; élèves école B = [st-b] ; GET notes eb-b 200 ; POST note élève B dans eb-b 200 (note enregistrée) ; élève de l'école C dans eb-b → 400 ; compo-b → 403 ; eb-c (hors centre) → 403 ; sans filtre → ses propres sessions [eb-a].
+  - TestChefDeCentreHorsCentreEtEnseignantRefuses : directeur école C (sans centre) → 0 session de B + écriture 403 ; enseignant A → 0 session/classe de B + écriture 403.
+- go build + go vet + go test ./... : 0 erreur (tous les tests, anciens inclus) ; tsc --noEmit 0 erreur ; next build OK ; bun test (cm2-export-cache, subject-order) PASS.
+
+### Neon (AVANT push)
+- AUCUNE migration requise : aucune colonne/table nouvelle (schools.exam_center_id, exam_centers.chef_centre_name, evaluation_sessions.exam_center_id/chef_centre_name déjà en place).
+
+### Vérifications
+- Cascade saisie des notes : École → Centres d'examens → Classe → Session ; le filtre centre est inerte sur les compositions (désactivé) et porte la saisie multi-écoles sur les examens blancs du centre du chef.

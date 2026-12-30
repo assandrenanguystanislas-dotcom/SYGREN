@@ -275,28 +275,53 @@ func teacherOwnsClass(userID string, cls models.Class) bool {
 // Le résultat est VIDE hors exam_blanc : les compositions continuent d'être
 // signées par le directeur de l'école, sans exception.
 func examBlancDirectorName(session *models.EvaluationSession, school *models.School) string {
-	if session == nil || session.EvalType != "exam_blanc" {
-		return ""
-	}
-	if n := strings.TrimSpace(session.ChefCentreName); n != "" {
-		return n
-	}
-	var ec models.ExamCenter
-	if school != nil && school.ExamCenterID != nil && *school.ExamCenterID != "" {
-		if err := database.DB.Select("chef_centre_name").
-			First(&ec, "id = ?", *school.ExamCenterID).Error; err == nil {
-			if n := strings.TrimSpace(ec.ChefCentreName); n != "" {
-				return n
-			}
-		}
-	}
-	if session.ExamCenterID != nil && *session.ExamCenterID != "" {
-		if err := database.DB.Select("chef_centre_name").
-			First(&ec, "id = ?", *session.ExamCenterID).Error; err == nil {
-			if n := strings.TrimSpace(ec.ChefCentreName); n != "" {
-				return n
-			}
-		}
-	}
-	return ""
+        if session == nil || session.EvalType != "exam_blanc" {
+                return ""
+        }
+        if n := strings.TrimSpace(session.ChefCentreName); n != "" {
+                return n
+        }
+        var ec models.ExamCenter
+        if school != nil && school.ExamCenterID != nil && *school.ExamCenterID != "" {
+                if err := database.DB.Select("chef_centre_name").
+                        First(&ec, "id = ?", *school.ExamCenterID).Error; err == nil {
+                        if n := strings.TrimSpace(ec.ChefCentreName); n != "" {
+                                return n
+                        }
+                }
+        }
+        if session.ExamCenterID != nil && *session.ExamCenterID != "" {
+                if err := database.DB.Select("chef_centre_name").
+                        First(&ec, "id = ?", *session.ExamCenterID).Error; err == nil {
+                        if n := strings.TrimSpace(ec.ChefCentreName); n != "" {
+                                return n
+                        }
+                }
+        }
+        return ""
+}
+
+// sameExamCenter — vrai si les DEUX écoles sont distinctes et rattachées au
+// MÊME centre d'examen (module Écoles, schools.exam_center_id). Base de
+// l'extension « chef de centre » de la saisie des notes : « lorsque le chef
+// de centre choisit le centre et écrit son nom, toutes les écoles de ce
+// centre s'affichent pour la saisie des notes » — le directeur d'une école
+// d'un centre accède aux examens blancs des autres écoles du même centre.
+// Deux faux sécurisent les cas limites : école inconnue, sans centre, ou
+// identique (déjà couverte par le périmètre propre de l'école).
+func sameExamCenter(schoolA, schoolB string) bool {
+        if schoolA == "" || schoolB == "" || schoolA == schoolB {
+                return false
+        }
+        var a, b models.School
+        if err := database.DB.Select("exam_center_id").
+                First(&a, "id = ?", schoolA).Error; err != nil {
+                return false
+        }
+        if err := database.DB.Select("exam_center_id").
+                First(&b, "id = ?", schoolB).Error; err != nil {
+                return false
+        }
+        return a.ExamCenterID != nil && *a.ExamCenterID != "" &&
+                b.ExamCenterID != nil && *a.ExamCenterID == *b.ExamCenterID
 }
