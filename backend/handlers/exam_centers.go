@@ -211,3 +211,80 @@ func DeleteExamCenter(w http.ResponseWriter, r *http.Request) {
         }
         jsonResponse(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
+
+// ListExamCenterSchools — GET /api/exam-centers/{id}/schools
+//
+// « le centre regroupe un ensemble d'écoles qui s'affiche lorsque le chef
+// de centre le choisit » : le formulaire « Chef de centre » des examens
+// blancs affiche les écoles rattachées au centre choisi (module Écoles,
+// schools.exam_center_id) — et rappelle le chef déjà désigné sur le centre
+// s'il existe (exam_centers.chef_centre_name).
+//
+// RBAC — lecture alignée sur ListExamCenters : admin = tous les centres ;
+// inspector = centres de son IEP ; conseiller = lecture globale ;
+// director/teacher = centres de l'IEP de leur école (usage principal :
+// le formulaire « Chef de centre »).
+func ListExamCenterSchools(w http.ResponseWriter, r *http.Request) {
+        id := chi.URLParam(r, "id")
+
+        var center models.ExamCenter
+        if err := database.DB.First(&center, "id = ?", id).Error; err != nil {
+                middleware.JSONError(w, "centre d'examen introuvable", http.StatusNotFound)
+                return
+        }
+
+        role := ctxRole(r)
+        switch role {
+        case "admin", "conseiller":
+                // lecture globale
+        case "inspector":
+                if center.IEPID != ctxIEPID(r) {
+                        middleware.JSONError(w, "accès refusé : centre hors de votre IEP", http.StatusForbidden)
+                        return
+                }
+        case "director", "teacher":
+                var sch models.School
+                if err := database.DB.Select("iep_id").
+                        First(&sch, "id = ?", ctxSchoolID(r)).Error; err != nil {
+                        // Directeur/enseignant sans école résolvable : aucune relation IEP
+                        // vérifiable → accès refusé (le formulaire « Chef de centre » est
+                        // l'usage principal de cet endpoint).
+                        middleware.JSONError(w, "accès refusé : centre hors de votre IEP", http.StatusForbidden)
+                        return
+                }
+                if sch.IEPID == "" || center.IEPID != sch.IEPID {
+                        middleware.JSONError(w, "accès refusé : centre hors de votre IEP", http.StatusForbidden)
+                        return
+                }
+        default:
+                middleware.JSONError(w, "accès refusé", http.StatusForbidden)
+                return
+        }
+
+        var schools []models.School
+        if err := database.DB.Where("exam_center_id = ?", id).
+                Order("name ASC").Find(&schools).Error; err != nil {
+                middleware.JSONError(w, "erreur récupération des écoles du centre", http.StatusInternalServerError)
+                return
+        }
+
+        type examCenterSchool struct {
+                ID   string `json:"id"`
+                Name string `json:"name"`
+                Code string `json:"code"`
+        }
+        items := make([]examCenterSchool, 0, len(schools))
+        for _, s := range schools {
+                items = append(items, examCenterSchool{ID: s.ID, Name: s.Name, Code: s.Code})
+        }
+
+        jsonResponse(w, http.StatusOK, map[string]interface{}{
+                "exam_center": map[string]interface{}{
+                        "id":               center.ID,
+                        "name":             center.Name,
+                        "chef_centre_name": center.ChefCentreName,
+                },
+                "schools": items,
+                "count":   len(items),
+        })
+}

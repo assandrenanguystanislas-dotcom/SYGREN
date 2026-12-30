@@ -75,6 +75,7 @@ import type {
   PdaPlanActionResponse,
   // Centres d'examen (documents officiels du plan IEPP)
   ExamCenter,
+  ExamCenterSchoolsResponse,
   ExamCenterWithStats,
   // Secteurs d'écoles & Conseillers (v5 session 26)
   Sector,
@@ -426,6 +427,15 @@ export const examCentersApi = {
     apiFetch<{ status: string }>(`/api/exam-centers/${id}`, {
       method: "DELETE",
     }),
+  /**
+   * Écoles rattachées à un centre — « le centre regroupe un ensemble
+   * d'écoles qui s'affiche lorsque le chef de centre le choisit » :
+   * affiché sous le sélecteur du formulaire « Chef de centre » (grille de
+   * saisie des examens blancs) ; le nom du chef désigné sur le centre
+   * (chef_centre_name) est rappelé s'il existe.
+   */
+  listSchools: (centerId: string) =>
+    apiFetch<ExamCenterSchoolsResponse>(`/api/exam-centers/${centerId}/schools`),
 };
 
 // === Secteurs d'écoles (v5 session 26 — conseillers pédagogiques) ===

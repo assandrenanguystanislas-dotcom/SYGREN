@@ -512,11 +512,35 @@ export interface ExamCenter {
   iep_id: string;
   name: string;
   position: number; // ordre d'affichage dans les documents
+  // Chef de centre désigné pour les EXAMENS BLANCS (nom & prénoms) —
+  // « son nom est inscrit sur tous les relevés de ce centre » : propagé
+  // automatiquement aux relevés et synthèses des écoles rattachées.
+  chef_centre_name?: string;
   created_at: string;
 }
 
 export interface ExamCenterWithStats extends ExamCenter {
   school_count: number;
+}
+
+// Écoles d'un centre d'examen — GET /api/exam-centers/{id}/schools :
+// affichées sous le sélecteur du formulaire « Chef de centre » des
+// examens blancs (le chef vérifie quelles écoles composent sous sa
+// responsabilité).
+export interface ExamCenterSchool {
+  id: string;
+  name: string;
+  code: string;
+}
+
+export interface ExamCenterSchoolsResponse {
+  exam_center: {
+    id: string;
+    name: string;
+    chef_centre_name?: string;
+  };
+  schools: ExamCenterSchool[];
+  count: number;
 }
 
 // === Secteurs d'écoles (v5 session 26 — conseillers pédagogiques) ===

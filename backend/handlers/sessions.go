@@ -509,6 +509,24 @@ func UpdateChefCentre(w http.ResponseWriter, r *http.Request) {
                 middleware.JSONError(w, "erreur enregistrement du chef de centre", http.StatusInternalServerError)
                 return
         }
+
+        // Le chef de centre est une propriété du CENTRE : « son nom est inscrit
+        // sur tous les relevés de ce centre ». Le nom désigné ici est mémorisé
+        // sur exam_centers.chef_centre_name — TOUTES les écoles rattachées à ce
+        // centre (module Écoles, schools.exam_center_id) afficheront son nom
+        // dans la case « Le Directeur » de leurs relevés et synthèses d'examen
+        // blanc, même les sessions créées ensuite ou celles d'autres écoles du
+        // centre (voir examBlancDirectorName).
+        if centerID != nil && *centerID != "" {
+                if err := database.DB.Model(&models.ExamCenter{}).
+                        Where("id = ?", *centerID).
+                        Update("chef_centre_name", chefName).Error; err != nil {
+                        middleware.JSONError(w, "erreur enregistrement du chef au niveau du centre", http.StatusInternalServerError)
+                        return
+                }
+                log.Printf("[SESSION] Chef de centre propagé au CENTRE %s : %s", *centerID, chefName)
+        }
+
         log.Printf("[SESSION] Chef de centre enregistré : %s — session %s (%s N°%d %d)",
                 chefName, session.ID, evalTypeLabel(session.EvalType), session.EvalNumber, session.Year)
         jsonResponse(w, http.StatusOK, session)

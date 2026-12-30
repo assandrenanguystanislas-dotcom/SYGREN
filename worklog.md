@@ -5862,3 +5862,35 @@ Task: MODULE ÉVALUATION — COMPOSITION / EXAMENS BLANCS + FORMULAIRE « CHEF D
 
 ### Vérifications
 - go build + go vet + go test ./handlers/ : 0 erreur (test cm2_grouping toujours vert) ; tsc --noEmit : 0 erreur ; next build : OK ; bun tests/subject-order.test.ts + cm2-export-cache.test.ts : TOUS PASSANT (formules/caches Excel intacts).
+
+---
+Task ID: chef-centre-ecoles-du-centre
+Agent: Main (tutor mode)
+Task: CENTRE = ENSEMBLE D'ÉCOLES — écoles affichées au choix du chef de centre + nom inscrit sur TOUS les relevés du centre
+
+### Demande
+« le centre regroupe un ensemble d'ecoles qui s'affiche lorsque le chef de centre le choisit. son nom est inscrit sur tous les relevés de ce centre. une fois les notes saisies elles se retrouvent automatiquement sur les différents relevés et se retrouvent aussi dans "les fichiers CM2" »
+
+### Interprétation
+- Le centre d'examen regroupe des ÉCOLES (rattachement existant schools.exam_center_id, module Écoles) — quand le chef de centre choisit son centre dans le formulaire (avant la saisie des notes), la LISTE DES ÉCOLES du centre doit s'afficher sous le sélecteur.
+- « son nom est inscrit sur tous les relevés de ce centre » : le nom du chef doit apparaître dans la case « Le Directeur » des relevés et synthèses de TOUTES les écoles du centre — pas seulement de l'école dont la session a servi à le désigner. Jusqu'ici l'override ne s'appliquait que si session.ChefCentreName était renseigné SUR la session rendue.
+- Notes → relevés + fichiers CM2 : déjà automatique (sessions re-render à la volée, cm2RoundFilter eval_type IN composition+exam_blanc) — vérifié, aucun changement nécessaire.
+
+### Backend
+- models.go : ExamCenter + ChefCentreName (text, default '') — le chef de centre devient une propriété du CENTRE.
+- sessions.go UpdateChefCentre : après l'enregistrement sur la session, le nom désigné est mémorisé sur exam_centers.chef_centre_name du centre choisi (« Chef de centre propagé au CENTRE » en log) — les relevés des écoles rattachées, même leurs sessions FUTURES ou celles des AUTRES écoles, récupèrent le chef.
+- helpers.go : NOUVEAU examBlancDirectorName(session, school) — résolution partagée du nom signataire d'une session exam_blanc : 1) session.ChefCentreName (prioritaire, correction ponctuelle) ; 2) chef du CENTRE de l'école (schools.exam_center_id → exam_centers.chef_centre_name) ; 3) repli centre choisi sur la session (evaluation_sessions.exam_center_id) ; 4) "" → directeur de l'école inchangé. VIDE hors exam_blanc (compositions toujours signées par le directeur).
+- reports.go (relevés de notes) + synthese.go (synthèses) : l'override historique est remplacé par examBlancDirectorName — « son nom est inscrit sur tous les relevés de ce centre ».
+- exam_centers.go : NOUVEAU ListExamCenterSchools — GET /api/exam-centers/{id}/schools : écoles rattachées au centre (id/name/code) + rappel du chef désigné (chef_centre_name) ; RBAC aligné sur ListExamCenters (admin/conseiller lecture globale, inspector = IEP, director/teacher = centres de l'IEP de leur école — 403 hors IEP ou sans école résolvable).
+- router.go : route GET /api/exam-centers/{id}/schools posée en lecture ouverte (scope dans le handler, même convention que ListExamCenters).
+- TEST NOUVEAU backend/handlers/exam_blanc_centre_chef_test.go : TestExamBlancChefOnAllCentreReleves (chef du CENTRE retourné pour l'école B du même centre SANS nom sur sa session ; nom de session prioritaire ; école hors centre → "" ; composition → "") + TestUpdateChefCentrePropagatesNameToCentre (PUT chef-centre → exam_centers.chef_centre_name mis à jour ; session de l'école B récupère le chef via le centre ; GET /schools renvoie les 2 écoles du centre + le chef ; 403 pour un directeur hors IEP). PASS — go test ./... 0 erreur.
+
+### Frontend
+- grades-view.tsx (formulaire « Chef de centre ») : dès qu'un centre est choisi, GET /api/exam-centers/{id}/schools → bloc « Écoles du centre (N) » (chips des noms d'écoles) sous le sélecteur + rappel « Le nom du chef de centre s'inscrira dans la case "Le Directeur" des relevés et synthèses de TOUTES ces écoles, et leurs notes alimenteront les fichiers CM2 » ; items du sélecteur enrichis du compte d'écoles (« CENTRE GAMMA (3 écoles) »).
+- types.ts : ExamCenter.chef_centre_name + ExamCenterSchool/ExamCenterSchoolsResponse ; api.ts : examCentersApi.listSchools.
+
+### Neon (AVANT push)
+- ALTER TABLE exam_centers ADD COLUMN IF NOT EXISTS chef_centre_name text NOT NULL DEFAULT '' (idempotent — appliqué et vérifié : 11 centres, 93 écoles déjà rattachées → la propagation est immédiatement opérationnelle).
+
+### Vérifications
+- go build + go vet + go test ./... : 0 erreur (nouveau test + cm2_exam_blanc + cm2_grouping verts) ; tsc --noEmit : 0 erreur ; next build : OK ; bun tests : TOUS PASSANT.

@@ -329,12 +329,14 @@ func GetSyntheseData(w http.ResponseWriter, r *http.Request) {
         }
 
         // === Examen Blanc — le CHEF DE CENTRE signe le document ===
-        // Le nom recueilli par le formulaire « Chef de centre » (affiché avant la
-        // saisie des notes) s'inscrit AUTOMATIQUEMENT dans la case des signatures
-        // dédiée aux directeurs d'école : les écoles du centre composent sous la
+        // Le nom recueilli par le formulaire « Chef de centre » (affiché avant
+        // la saisie des notes) OU désigné au niveau du CENTRE s'inscrit
+        // AUTOMATIQUEMENT dans la case des signatures dédiée aux directeurs
+        // d'école : « son nom est inscrit sur tous les relevés de ce centre » —
+        // les écoles rattachées au centre (module Écoles) composent sous la
         // responsabilité du chef de centre, pas de leur directeur.
-        if session.EvalType == "exam_blanc" && session.ChefCentreName != "" {
-                directorName = session.ChefCentreName
+        if n := examBlancDirectorName(&session, &school); n != "" {
+                directorName = n
         }
 
         data := SyntheseData{

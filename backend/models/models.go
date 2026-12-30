@@ -180,7 +180,14 @@ type ExamCenter struct {
         IEPID     string    `gorm:"type:text;index" json:"iep_id"`
         Name      string    `gorm:"type:text" json:"name"`     // ex : « BOUBOURY », « DABOU AGNIMEL »
         Position  int       `gorm:"default:0" json:"position"` // ordre d'affichage dans les documents
-        CreatedAt time.Time `json:"created_at"`
+        // ChefCentreName — chef de centre désigné pour les EXAMENS BLANCS
+        // (nom & prénoms, recueillis par le formulaire « Chef de centre »
+        // affiché avant la saisie des notes). Le centre regroupe un ensemble
+        // d'écoles (schools.exam_center_id) : le nom du chef de centre est
+        // inscrit AUTOMATIQUEMENT dans la case « Le Directeur » de TOUS les
+        // relevés de notes et synthèses des écoles de ce centre.
+        ChefCentreName string    `gorm:"type:text;default:''" json:"chef_centre_name"`
+        CreatedAt      time.Time `json:"created_at"`
 }
 
 func (c *ExamCenter) BeforeCreate(tx *gorm.DB) error {

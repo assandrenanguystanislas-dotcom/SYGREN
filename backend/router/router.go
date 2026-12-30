@@ -129,6 +129,11 @@ func New(cfg *config.Config) http.Handler {
                 // Lecture ouverte (scope dans le handler), écriture = mêmes droits
                 // que le module Écoles dont le rattachement est l'extension naturelle.
                 r.Get("/api/exam-centers", handlers.ListExamCenters)
+                // Écoles d'un centre — « le centre regroupe un ensemble d'écoles
+                // qui s'affiche lorsque le chef de centre le choisit » (formulaire
+                // Chef de centre des examens blancs). Lecture ouverte, scope dans
+                // le handler (même convention que ListExamCenters).
+                r.Get("/api/exam-centers/{id}/schools", handlers.ListExamCenterSchools)
                 r.Group(func(r chi.Router) {
                         r.Use(middleware.RequireModule(models.ModuleSchools, "write"))
                         r.Post("/api/exam-centers", handlers.CreateExamCenter)

@@ -448,6 +448,17 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
   // n'ouvre pas en boucle — la carte de blocage reste le point d'entrée).
   const chefAutoOpenedFor = useRef<string | null>(null);
 
+  // « le centre regroupe un ensemble d'écoles qui s'affiche lorsque le chef
+  // de centre le choisit » : dès qu'un centre est choisi dans le formulaire,
+  // les écoles rattachées (module Écoles, schools.exam_center_id) s'affichent
+  // sous le sélecteur — et le chef déjà désigné sur le centre est rappelé.
+  const { data: chefCentreSchoolsData } = useQuery({
+    queryKey: ["exam-centers", "schools", chefCentreInput],
+    queryFn: () => examCentersApi.listSchools(chefCentreInput),
+    enabled: chefDialogOpen && chefCentreInput !== "",
+  });
+  const chefCentreSchools = chefCentreSchoolsData?.schools ?? [];
+
   useEffect(() => {
     if (
       isExamBlanc &&
@@ -1282,7 +1293,7 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
                 <SelectContent>
                   {examCenters.map((c) => (
                     <SelectItem key={c.id} value={c.id}>
-                      {c.name}
+                      {c.name} ({c.school_count} école{c.school_count > 1 ? "s" : ""})
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -1292,6 +1303,39 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
                 écoles rattachées au centre choisi se retrouvent groupées dans
                 le fichier CM2 correspondant.
               </p>
+              {/* « le centre regroupe un ensemble d'écoles qui s'affiche
+                  lorsque le chef de centre le choisit » : liste des écoles
+                  rattachées au centre choisi, chargée dès la sélection. */}
+              {chefCentreInput && (
+                <div className="rounded-md border bg-muted/40 p-2.5 space-y-1.5">
+                  <p className="text-xs font-medium">
+                    Écoles du centre ({chefCentreSchools.length})
+                  </p>
+                  {chefCentreSchools.length === 0 ? (
+                    <p className="text-[11px] text-muted-foreground">
+                      Aucune école rattachée à ce centre — le rattachement se
+                      fait dans le module Écoles.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1">
+                      {chefCentreSchools.map((s) => (
+                        <span
+                          key={s.id}
+                          className="rounded border bg-background px-1.5 py-0.5 text-[11px]"
+                        >
+                          {s.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-[11px] text-muted-foreground">
+                    Le nom du chef de centre s&apos;inscrira dans la case
+                    «&nbsp;Le Directeur&nbsp;» des relevés et synthèses de
+                    TOUTES ces écoles, et leurs notes alimenteront les fichiers
+                    CM2.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
           <DialogFooter>

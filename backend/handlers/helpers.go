@@ -255,3 +255,48 @@ func teacherOwnsClass(userID string, cls models.Class) bool {
         return cours != "" && schoolID != "" && cls.SchoolID == schoolID &&
                 strings.EqualFold(strings.TrimSpace(cls.Name), cours)
 }
+
+// examBlancDirectorName — nom inscrit dans la case « Le Directeur » des
+// relevés de notes et synthèses d'une session EXAMEN BLANC (« le centre
+// regroupe un ensemble d'écoles... son nom est inscrit sur tous les
+// relevés de ce centre ») :
+//
+//  1. nom recueilli par le formulaire « Chef de centre » de CETTE session
+//     (evaluation_sessions.chef_centre_name) — prioritaire ;
+//  2. sinon chef désigné au niveau du CENTRE auquel l'école est rattachée
+//     (module Écoles, schools.exam_center_id → exam_centers.chef_centre_name) :
+//     TOUTES les écoles du centre affichent le même chef, même si seule une
+//     session du centre a servi à le désigner ;
+//  3. sinon repli sur le centre choisi sur la session
+//     (evaluation_sessions.exam_center_id) ;
+//  4. sinon "" — les documents restent signés par le directeur de l'école
+//     (comportement historique).
+//
+// Le résultat est VIDE hors exam_blanc : les compositions continuent d'être
+// signées par le directeur de l'école, sans exception.
+func examBlancDirectorName(session *models.EvaluationSession, school *models.School) string {
+	if session == nil || session.EvalType != "exam_blanc" {
+		return ""
+	}
+	if n := strings.TrimSpace(session.ChefCentreName); n != "" {
+		return n
+	}
+	var ec models.ExamCenter
+	if school != nil && school.ExamCenterID != nil && *school.ExamCenterID != "" {
+		if err := database.DB.Select("chef_centre_name").
+			First(&ec, "id = ?", *school.ExamCenterID).Error; err == nil {
+			if n := strings.TrimSpace(ec.ChefCentreName); n != "" {
+				return n
+			}
+		}
+	}
+	if session.ExamCenterID != nil && *session.ExamCenterID != "" {
+		if err := database.DB.Select("chef_centre_name").
+			First(&ec, "id = ?", *session.ExamCenterID).Error; err == nil {
+			if n := strings.TrimSpace(ec.ChefCentreName); n != "" {
+				return n
+			}
+		}
+	}
+	return ""
+}
