@@ -13,11 +13,14 @@
 //   - Section A (pages 1-2) : NOMBRE D'ELEVES DU CM2 AYANT ATTEINT LE
 //     SEUIL SUFFISANT DE MAÎTRISE EN LECTURE (EXPLOITATION DE TEXTE),
 //     MATHEMATIQUES, DICTEE, EVEIL AU MILIEU. Colonnes par discipline :
-//     Total | Filles | Présents (admis) | % Admis | Admis (Filles) |
-//     % Admis (Filles).
+//     Total | Filles | Garçons | Présents (admis) | % Admis | Admis
+//     (Filles) | % Admis (Filles) | Admis (Garçons) | % Admis (Garçons)
+//     (colonnes Garçons ajoutées à la demande : « ajouter après la
+//     colonne des filles la colonne des garçons, ajouter aussi admis
+//     (garçons) et % admis (garçons) »).
 //   - Section B (pages 3-4, NOUVELLE PAGE) : ACCROÎTRE LES ACQUIS
-//     SCOLAIRES… — 3 indicateurs × (TOTAL | FILLES), bande grise sur la
-//     ligne d'entête CENTRE/ECOLES (comme le modèle).
+//     SCOLAIRES… — 3 indicateurs × (TOTAL | FILLES | GARÇONS), bande
+//     grise sur la ligne d'entête CENTRE/ECOLES (comme le modèle).
 //   - PAS de sous-totaux par centre (le modèle n'en a pas : uniquement
 //     les lignes écoles + la ligne TOTAL finale, fond gris, en gras) et
 //     PAS de répétition des entêtes sur les pages suivantes (le modèle
@@ -33,8 +36,9 @@
 //   - « Présents (admis) » = les ADMIS de la discipline : élèves présents
 //     ayant atteint le seuil de maîtrise (les non admis = présents
 //     évalués − admis alimentent les difficultés de la section B).
-//   - % Admis          = Admis / Inscrits
-//   - % Admis (Filles) = Admises / Filles inscrites
+//   - % Admis            = Admis / Inscrits
+//   - % Admis (Filles)   = Admises / Filles inscrites
+//   - % Admis (Garçons)  = Admis garçons / Garçons inscrits
 //   Chaque pourcentage imprimé est donc recalculable depuis les colonnes
 //   visibles — les admis et les non admis de chaque colonne sont calculés.
 //   - Périmètre : seules les écoles rattachées à un CENTRE D'EXAMEN
@@ -171,14 +175,15 @@ const schoolTd: CSSProperties = {
 };
 
 /** Les cellules de données de la section A pour une ligne école —
- *  7 colonnes PAR DISCIPLINE (4 disciplines = 28 colonnes).
- *  Ordre par discipline (Task 37) : Total | Filles (inscrits) |
- *  PRÉSENTS | ADMIS | % Admis | Admis (Filles) | % Admis (Filles).
- *  « Présents » = élèves évalués (au moins une note) ; « Admis » =
- *  présents ayant atteint le seuil ; les % suivent les formules du
- *  modèle (Admis/Inscrits). Une discipline non évaluée (aucune note)
- *  laisse ses 5 cases vides (#DIV/0! du modèle). Première colonne de
- *  chaque discipline HORS exploitation = séparation épaisse (modèle). */
+ *  10 colonnes PAR DISCIPLINE (4 disciplines = 40 colonnes).
+ *  Ordre par discipline : Total | Filles (inscrits) | Garçons (inscrits) |
+ *  PRÉSENTS | ADMIS | % Admis | Admis (Filles) | % Admis (Filles) |
+ *  Admis (Garçons) | % Admis (Garçons). « Présents » = élèves évalués
+ *  (au moins une note) ; « Admis » = présents ayant atteint le seuil ;
+ *  les % suivent les formules du modèle (Admis/Inscrits, par sexe). Une
+ *  discipline non évaluée (aucune note) laisse ses cases calculées vides
+ *  (#DIV/0! du modèle). Première colonne de chaque discipline HORS
+ *  exploitation = séparation épaisse (modèle). */
 const PLAN_DISCIPLINES = ["exploitation", "math", "dictee", "eveil"] as const;
 type PlanDiscipline = (typeof PLAN_DISCIPLINES)[number];
 
@@ -204,10 +209,12 @@ function DisciplineCells({
   const assessed = (d?.presents?.total ?? 0) > 0; // au moins une note saisie
   const inscrits = row.inscrits?.total ?? 0;
   const filles = row.inscrits?.filles ?? 0;
+  const garcons = row.inscrits?.garcons ?? 0;
   return (
     <>
       <td style={tdFirst}>{fmtDocNum(inscrits)}</td>
       <td style={tdBase}>{fmtDocNum(filles)}</td>
+      <td style={tdBase}>{fmtDocNum(garcons)}</td>
       <td style={tdBase}>{assessed ? fmtNum0(d?.presents?.total) : ""}</td>
       <td style={tdBase}>{assessed ? fmtNum0(d?.admis?.total) : ""}</td>
       <td style={tdBase}>{assessed && inscrits > 0 ? fmtPct0(d?.pct_admis) : ""}</td>
@@ -215,51 +222,70 @@ function DisciplineCells({
       <td style={tdBase}>
         {assessed && filles > 0 ? fmtPct0(d?.pct_admis_filles) : ""}
       </td>
+      <td style={tdBase}>{assessed ? fmtNum0(d?.admis?.garcons) : ""}</td>
+      <td style={tdBase}>
+        {assessed && garcons > 0 ? fmtPct0(d?.pct_admis_garcons) : ""}
+      </td>
     </>
   );
 }
 
 /** Les cellules de données de la section A pour la ligne TOTAL
- *  (fond gris, gras — modèle reçu). Mêmes règles que les lignes écoles :
- *  Présents / Admis distincts, % = formules du modèle, cases vides si la
- *  discipline n'a été évaluée nulle part. */
+ *  (fond gris, gras — modèle reçu). MÊME structure que les lignes écoles
+ *  (10 colonnes par discipline, bordure épaisse uniquement en tête de
+ *  groupe) : cases vides si la discipline n'a été évaluée nulle part. */
 function TotalRowCells({ row }: { row: PdaPlanSchoolRow }) {
   const bold: CSSProperties = { ...tdBase, fontWeight: 700, background: TOTAL_BG, color: CI_GREEN_TEXT };
   const boldFirst = (discipline: PlanDiscipline): CSSProperties =>
     discipline === "exploitation" ? bold : { ...bold, borderLeft: THICK };
-  const pct = (disc: PlanDiscipline, byFilles: boolean) => {
+  const assessedOf = (disc: PlanDiscipline) =>
+    (row.disciplines?.[disc]?.presents?.total ?? 0) > 0;
+  const inscritsOf = (key: "total" | "filles" | "garcons") =>
+    key === "total"
+      ? (row.inscrits?.total ?? 0)
+      : key === "filles"
+        ? (row.inscrits?.filles ?? 0)
+        : (row.inscrits?.garcons ?? 0);
+  const pct = (disc: PlanDiscipline, key: "total" | "filles" | "garcons") => {
     const d = row.disciplines?.[disc];
-    const assessed = (d?.presents?.total ?? 0) > 0;
-    const denom = byFilles
-      ? (row.inscrits?.filles ?? 0)
-      : (row.inscrits?.total ?? 0);
-    return assessed && denom > 0
-      ? fmtPct0(byFilles ? d?.pct_admis_filles : d?.pct_admis)
-      : "";
+    if (!assessedOf(disc)) return "";
+    const denom = inscritsOf(key);
+    if (denom <= 0) return "";
+    const value =
+      key === "total"
+        ? d?.pct_admis
+        : key === "filles"
+          ? d?.pct_admis_filles
+          : d?.pct_admis_garcons;
+    return fmtPct0(value);
   };
-  const admis = (disc: PlanDiscipline, byFilles: boolean) => {
+  const admis = (disc: PlanDiscipline, key: "total" | "filles" | "garcons") => {
     const d = row.disciplines?.[disc];
-    const assessed = (d?.presents?.total ?? 0) > 0;
-    return assessed ? fmtNum0(byFilles ? d?.admis?.filles : d?.admis?.total) : "";
+    if (!assessedOf(disc)) return "";
+    const value =
+      key === "total"
+        ? d?.admis?.total
+        : key === "filles"
+          ? d?.admis?.filles
+          : d?.admis?.garcons;
+    return fmtNum0(value);
   };
-  const presents = (disc: PlanDiscipline) => {
-    const d = row.disciplines?.[disc];
-    const assessed = (d?.presents?.total ?? 0) > 0;
-    return assessed ? fmtNum0(d?.presents?.total) : "";
-  };
+  const presents = (disc: PlanDiscipline) =>
+    assessedOf(disc) ? fmtNum0(row.disciplines?.[disc]?.presents?.total) : "";
   return (
     <>
-      <td style={bold}>{fmtDocNum(row.inscrits?.total)}</td>
-      <td style={bold}>{fmtDocNum(row.inscrits?.filles)}</td>
       {PLAN_DISCIPLINES.map((disc) => (
         <Fragment key={disc}>
-          <td style={boldFirst(disc)}>{fmtDocNum(row.inscrits?.total)}</td>
-          <td style={bold}>{fmtDocNum(row.inscrits?.filles)}</td>
+          <td style={boldFirst(disc)}>{fmtDocNum(inscritsOf("total"))}</td>
+          <td style={bold}>{fmtDocNum(inscritsOf("filles"))}</td>
+          <td style={bold}>{fmtDocNum(inscritsOf("garcons"))}</td>
           <td style={boldFirst(disc)}>{presents(disc)}</td>
-          <td style={boldFirst(disc)}>{admis(disc, false)}</td>
-          <td style={bold}>{pct(disc, false)}</td>
-          <td style={boldFirst(disc)}>{admis(disc, true)}</td>
-          <td style={bold}>{pct(disc, true)}</td>
+          <td style={boldFirst(disc)}>{admis(disc, "total")}</td>
+          <td style={bold}>{pct(disc, "total")}</td>
+          <td style={boldFirst(disc)}>{admis(disc, "filles")}</td>
+          <td style={bold}>{pct(disc, "filles")}</td>
+          <td style={boldFirst(disc)}>{admis(disc, "garcons")}</td>
+          <td style={bold}>{pct(disc, "garcons")}</td>
         </Fragment>
       ))}
     </>
@@ -282,9 +308,10 @@ interface PlanExportData {
   kind: string;
 }
 
-/** Les 7 valeurs formatées d'un groupe discipline (section A), dans
- *  l'ordre du modèle : Total | Filles | Présents | Admis | % Admis |
- *  Admis (Filles) | % Admis (Filles) — mêmes règles que DisciplineCells. */
+/** Les 10 valeurs formatées d'un groupe discipline (section A), dans
+ *  l'ordre du modèle : Total | Filles | Garçons | Présents | Admis |
+ *  % Admis | Admis (Filles) | % Admis (Filles) | Admis (Garçons) |
+ *  % Admis (Garçons) — mêmes règles que DisciplineCells. */
 function planDiscCells(
   row: PdaPlanSchoolRow,
   discipline: PlanDiscipline,
@@ -293,35 +320,42 @@ function planDiscCells(
   const assessed = (d?.presents?.total ?? 0) > 0;
   const inscrits = row.inscrits?.total ?? 0;
   const filles = row.inscrits?.filles ?? 0;
+  const garcons = row.inscrits?.garcons ?? 0;
   return [
     fmtDocNum(inscrits),
     fmtDocNum(filles),
+    fmtDocNum(garcons),
     assessed ? fmtNum0(d?.presents?.total) : "",
     assessed ? fmtNum0(d?.admis?.total) : "",
     assessed && inscrits > 0 ? fmtPct0(d?.pct_admis) : "",
     assessed ? fmtNum0(d?.admis?.filles) : "",
     assessed && filles > 0 ? fmtPct0(d?.pct_admis_filles) : "",
+    assessed ? fmtNum0(d?.admis?.garcons) : "",
+    assessed && garcons > 0 ? fmtPct0(d?.pct_admis_garcons) : "",
   ];
 }
 
-/** Les 6 valeurs formatées de la section B pour une ligne école :
- *  difficultés / mise à niveau / remédiation × (Total | Filles). */
+/** Les 9 valeurs formatées de la section B pour une ligne école :
+ *  difficultés / mise à niveau / remédiation × (Total | Filles | Garçons). */
 function planSectionBCells(row: PdaPlanSchoolRow): string[] {
   const rem = (v: number | undefined) =>
     row.has_remediation ? fmtNum0(v) : fmtDocNum(v);
   return [
     row.has_data ? fmtNum0(row.difficultes?.total) : "",
     row.has_data ? fmtNum0(row.difficultes?.filles) : "",
+    row.has_data ? fmtNum0(row.difficultes?.garcons) : "",
     rem(row.mise_a_niveau?.total),
     rem(row.mise_a_niveau?.filles),
+    rem(row.mise_a_niveau?.garcons),
     rem(row.remediation?.total),
     rem(row.remediation?.filles),
+    rem(row.remediation?.garcons),
   ];
 }
 
 /** Modèle WORD (.doc) — HTML MSO A4 PAYSAGE fidèle au document PDF :
  *  en-tête institutionnel, boîte de l'évaluation, bandeau titre, section
- *  A (tableau 16 colonnes groupé par centre), saut de page, section B,
+ *  A (tableau 42 colonnes groupé par centre), saut de page, section B,
  *  ligne TOTAL. Aucune signature (modèle reçu). */
 function buildPlanWordHtml(o: PlanExportData): string {
   const esc = escHtml;
@@ -394,11 +428,14 @@ function buildPlanWordHtml(o: PlanExportData): string {
       [
         `Total`,
         `Filles`,
+        `Gar&ccedil;ons`,
         `Pr&eacute;sents`,
         `Admis`,
         `% Admis`,
         `Admis<br>(Filles)`,
         `% Admis (Filles)`,
+        `Admis<br>(Gar&ccedil;ons)`,
+        `% Admis (Gar&ccedil;ons)`,
       ]
         .map(
           (label, k) =>
@@ -439,8 +476,8 @@ p.section { font-size:12px; margin:4px 0 3px; font-weight:bold; color:#00734A; }
 <div class=bandeau>PLAN D'ACTION PLURIANNUEL DE L'IEPP ${esc((o.iepName || "…………").toUpperCase())}</div>
 <p class=section>A) NOMBRE D'ELEVES DU CM2 AYANT ATTEINT LE SEUIL SUFFISANT DE MA&Icirc;TRISE EN LECTURE (EXPLOITATION DE TEXTE), MATHEMATIQUES, DICTEE, EVEIL AU MILIEU.</p>
 <table class=doc>
-<tr><th style="${thB}; border-right:2px solid #009E60;" rowspan=3>CENTRES<br>D'EXAMENS</th><th style="${thB}; border-right:2px solid #009E60;" rowspan=3>ECOLES</th><th style="${thB}; border-bottom:2px solid #009E60;" colspan=28>DISCIPLINES</th></tr>
-<tr>${PLAN_DISCIPLINES.map((disc, di) => `<th style="${thB}; border-bottom:1px solid #009E60;${di > 0 ? " border-left:2px solid #009E60;" : ""}" colspan=7>${PLAN_DISCIPLINE_LABELS[disc]}</th>`).join("")}</tr>
+<tr><th style="${thB}; border-right:2px solid #009E60;" rowspan=3>CENTRES<br>D'EXAMENS</th><th style="${thB}; border-right:2px solid #009E60;" rowspan=3>ECOLES</th><th style="${thB}; border-bottom:2px solid #009E60;" colspan=40>DISCIPLINES</th></tr>
+<tr>${PLAN_DISCIPLINES.map((disc, di) => `<th style="${thB}; border-bottom:1px solid #009E60;${di > 0 ? " border-left:2px solid #009E60;" : ""}" colspan=10>${PLAN_DISCIPLINE_LABELS[disc]}</th>`).join("")}</tr>
 <tr>${discSubHeaders}</tr>
 ${rowsA}
 <tr><td style="${tsum}; text-align:center;" colspan=2>TOTAL</td>${gtA}</tr>
@@ -448,9 +485,9 @@ ${rowsA}
 <div class=sautpage></div>
 <p class=section>B) ACCRO&Icirc;TRE LES ACQUIS SCOLAIRES ET LA PERFORMANCE AUX EXAMENS DES ELEVES DE TOUS LES NIVEAUX.</p>
 <table class=doc>
-<tr><th style="${thB};" colspan=2 rowspan=2></th><th style="${thB}" colspan=2>LE NOMBRE D'ELEVES EN DIFFICULTES D'APPRENTISSAGE</th><th style="${thB}; border-left:2px solid #009E60;" colspan=2>LE NOMBRE D'ELEVES AYANT BENEFICIE DES COURS DE MISE A NIVEAU</th><th style="${thB}; border-left:2px solid #009E60;" colspan=2>LE NOMBRE D'ELEVES AYANT BENEFICIE DES MECANISMES DE REMEDIATION PAR MATIERE</th></tr>
-<tr>${["difficultes", "mise", "rem"].map((k, ki) => `<th style="${thB}">TOTAL</th><th style="${thB}">FILLES</th>`).join("")}</tr>
-<tr><th style="${thB}; border-right:2px solid #009E60;">CENTRE</th><th style="${thB}; border-right:2px solid #009E60;">ECOLES</th><th style="${thB}" colspan=6>&nbsp;</th></tr>
+<tr><th style="${thB} ;" colspan=2 rowspan=2></th><th style="${thB}" colspan=3>LE NOMBRE D'ELEVES EN DIFFICULTES D'APPRENTISSAGE</th><th style="${thB}; border-left:2px solid #009E60;" colspan=3>LE NOMBRE D'ELEVES AYANT BENEFICIE DES COURS DE MISE A NIVEAU</th><th style="${thB}; border-left:2px solid #009E60;" colspan=3>LE NOMBRE D'ELEVES AYANT BENEFICIE DES MECANISMES DE REMEDIATION PAR MATIERE</th></tr>
+<tr>${["difficultes", "mise", "rem"].map((k, ki) => `<th style="${thB}">TOTAL</th><th style="${thB}">FILLES</th><th style="${thB}">GAR&Ccedil;ONS</th>`).join("")}</tr>
+<tr><th style="${thB}; border-right:2px solid #009E60;">CENTRE</th><th style="${thB}; border-right:2px solid #009E60;">ECOLES</th><th style="${thB}" colspan=9>&nbsp;</th></tr>
 ${rowsB}
 <tr><td style="${tsum}; text-align:center;" colspan=2>TOTAL</td>${gtB}</tr>
 </table>
@@ -459,7 +496,7 @@ ${rowsB}
 }
 
 /** Modèle EXCEL (.xlsx) — classeur paysage (exceljs) : en-tête fusionné,
- *  section A (16 colonnes) puis section B (8 colonnes), TOTAL en gras. */
+ *  section A (42 colonnes) puis section B (11 colonnes), TOTAL en gras. */
 async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
   const { Workbook } = await import("exceljs");
   const wb = new Workbook();
@@ -475,7 +512,7 @@ async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
       margins: { left: 0.3, right: 0.3, top: 0.45, bottom: 0.45, header: 0.2, footer: 0.2 },
     },
   });
-  ws.columns = [22, 30, ...Array.from({ length: 28 }, () => 8)].map((width) => ({ width }));
+  ws.columns = [22, 30, ...Array.from({ length: 40 }, () => 8)].map((width) => ({ width }));
   const font = (size: number, bold = false, argb?: string, italic = false) => ({
     name: "Arial",
     size,
@@ -490,7 +527,7 @@ async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
   const thick = { style: "medium" as const, color: { argb: "FF009E60" } };
   const BOX = { top: thin, left: thin, bottom: thin, right: thin };
   const merged = (row: number, text: string, size: number, bold = false, italic = false) => {
-    ws.mergeCells(row, 1, row, 30);
+    ws.mergeCells(row, 1, row, 42);
     const c = ws.getCell(row, 1);
     c.value = text;
     c.font = font(size, bold, undefined, italic);
@@ -511,16 +548,16 @@ async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
   ws.getCell(8, 1).value = "CENTRES D'EXAMENS";
   ws.mergeCells(8, 2, 10, 2);
   ws.getCell(8, 2).value = "ECOLES";
-  ws.mergeCells(8, 3, 8, 30);
+  ws.mergeCells(8, 3, 8, 42);
   ws.getCell(8, 3).value = "DISCIPLINES";
   PLAN_DISCIPLINES.forEach((disc, di) => {
-    ws.mergeCells(9, 3 + di * 7, 9, 9 + di * 7);
-    ws.getCell(9, 3 + di * 7).value = PLAN_DISCIPLINE_LABELS[disc];
+    ws.mergeCells(9, 3 + di * 10, 9, 12 + di * 10);
+    ws.getCell(9, 3 + di * 10).value = PLAN_DISCIPLINE_LABELS[disc];
   });
-  const subHeads = ["Total", "Filles", "Présents", "Admis", "% Admis", "Admis (Filles)", "% Admis (Filles)"];
+  const subHeads = ["Total", "Filles", "Garçons", "Présents", "Admis", "% Admis", "Admis (Filles)", "% Admis (Filles)", "Admis (Garçons)", "% Admis (Garçons)"];
   PLAN_DISCIPLINES.forEach((_, di) => {
     subHeads.forEach((label, k) => {
-      ws.getCell(10, 3 + di * 7 + k).value = label;
+      ws.getCell(10, 3 + di * 10 + k).value = label;
     });
   });
   for (let r = 8; r <= 10; r++) {
@@ -597,10 +634,11 @@ async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
     ["MECANISMES DE REMEDIATION", "remédiation"],
   ] as const;
   bLabels.forEach(([, label], k) => {
-    ws.mergeCells(bHead, 3 + k * 2, bHead, 4 + k * 2);
-    ws.getCell(bHead, 3 + k * 2).value = label;
-    ws.getCell(bHead + 1, 3 + k * 2).value = "TOTAL";
-    ws.getCell(bHead + 1, 4 + k * 2).value = "FILLES";
+    ws.mergeCells(bHead, 3 + k * 3, bHead, 5 + k * 3);
+    ws.getCell(bHead, 3 + k * 3).value = label;
+    ws.getCell(bHead + 1, 3 + k * 3).value = "TOTAL";
+    ws.getCell(bHead + 1, 4 + k * 3).value = "FILLES";
+    ws.getCell(bHead + 1, 5 + k * 3).value = "GARÇONS";
   });
   for (let rr = bHead; rr <= bHead + 1; rr++) {
     const row = ws.getRow(rr);
@@ -646,7 +684,7 @@ async function exportPlanExcelAsync(o: PlanExportData): Promise<void> {
   planSectionBCells(o.grandTotal).forEach((v, k) => {
     ws.getCell(r, 3 + k).value = v;
   });
-  for (let col = 1; col <= 8; col++) {
+  for (let col = 1; col <= 11; col++) {
     const cell = ws.getCell(r, col);
     cell.font = font(9, true, "FF00734A");
     cell.alignment = { horizontal: "center", vertical: "middle" };
@@ -874,7 +912,7 @@ export function PdaPlanDocument({
         </p>
         <table style={{ width: "100%", borderCollapse: "collapse", border: THICK }}>
           <thead>
-            {/* Ligne 1 : CENTRES | ECOLES | DISCIPLINES (4 × 7 colonnes).
+            {/* Ligne 1 : CENTRES | ECOLES | DISCIPLINES (4 × 10 colonnes).
                 rowSpan=3 : l'en-tête comporte 3 lignes. À l'impression la
                 thead n'est PAS répétée (le modèle poursuit les lignes). */}
             <tr>
@@ -886,7 +924,7 @@ export function PdaPlanDocument({
               <th style={{ ...thBase, fontWeight: 700, borderRight: THICK, width: "120px" }} rowSpan={3}>
                 ECOLES
               </th>
-              <th colSpan={28} style={{ ...thBase, borderBottom: THICK }}>
+              <th colSpan={40} style={{ ...thBase, borderBottom: THICK }}>
                 DISCIPLINES
               </th>
             </tr>
@@ -894,22 +932,24 @@ export function PdaPlanDocument({
               {PLAN_DISCIPLINES.map((disc, di) => (
                 <th
                   key={disc}
-                  colSpan={7}
+                  colSpan={10}
                   style={{ ...thBase, borderBottom: THIN, ...(di > 0 ? { borderLeft: THICK } : {}) }}
                 >
                   {PLAN_DISCIPLINE_LABELS[disc]}
                 </th>
               ))}
             </tr>
-            {/* Ligne 3 : sous-entêtes — Total | Filles | Présents | Admis |
-                % Admis | Admis (Filles) | % Admis (Filles), par discipline
-                (Total/Filles = effectifs INSCRITS ; Présents/Admis distincts
-                — Task 37). */}
+            {/* Ligne 3 : sous-entêtes — Total | Filles | Garçons | Présents |
+                Admis | % Admis | Admis (Filles) | % Admis (Filles) |
+                Admis (Garçons) | % Admis (Garçons), par discipline
+                (Total/Filles/Garçons = effectifs INSCRITS ; Présents/Admis
+                distincts — Task 37 ; Garçons ajoutés à la demande). */}
             <tr>
               {PLAN_DISCIPLINES.map((d, di) => (
                 <Fragment key={d}>
                   <th style={di > 0 ? { ...thBase, borderLeft: THICK } : thBase}>Total</th>
                   <th style={thBase}>Filles</th>
+                  <th style={thBase}>Garçons</th>
                   <th style={thBase}>Présents</th>
                   <th style={thBase}>Admis</th>
                   <th style={thBase}>% Admis</th>
@@ -919,6 +959,12 @@ export function PdaPlanDocument({
                     (Filles)
                   </th>
                   <th style={thBase}>% Admis (Filles)</th>
+                  <th style={thBase}>
+                    Admis
+                    <br />
+                    (Garçons)
+                  </th>
+                  <th style={thBase}>% Admis (Garçons)</th>
                 </Fragment>
               ))}
             </tr>
@@ -966,14 +1012,14 @@ export function PdaPlanDocument({
                   puis la ligne CENTRE/ECOLES alignée sur la bande grise. */}
               <tr>
                 <th style={{ ...thBase, borderRight: THIN }} colSpan={2} rowSpan={2} />
-                <th colSpan={2} style={thBase}>
+                <th colSpan={3} style={thBase}>
                   LE NOMBRE D&apos;ELEVES EN DIFFICULTES D&apos;APPRENTISSAGE
                 </th>
-                <th colSpan={2} style={{ ...thBase, borderLeft: THICK }}>
+                <th colSpan={3} style={{ ...thBase, borderLeft: THICK }}>
                   LE NOMBRE D&apos;ELEVES AYANT BENEFICIE DES COURS DE MISE A
                   NIVEAU (voir liste des élèves et les notes avant et après)
                 </th>
-                <th colSpan={2} style={{ ...thBase, borderLeft: THICK }}>
+                <th colSpan={3} style={{ ...thBase, borderLeft: THICK }}>
                   LE NOMBRE D&apos;ELEVES AYANT BENEFICIE DES MECANISMES DE
                   REMEDIATION PAR MATIERE
                 </th>
@@ -983,6 +1029,7 @@ export function PdaPlanDocument({
                   <Fragment key={k}>
                     <th style={ki > 0 ? { ...thBase, borderLeft: THICK } : thBase}>TOTAL</th>
                     <th style={thBase}>FILLES</th>
+                    <th style={thBase}>GARÇONS</th>
                   </Fragment>
                 ))}
               </tr>
@@ -994,7 +1041,7 @@ export function PdaPlanDocument({
                 <th style={{ ...thBase, fontWeight: 700, borderRight: THICK, width: "120px" }}>
                   ECOLES
                 </th>
-                <th colSpan={6} style={{ ...thBase, background: TOTAL_BG, height: "12px", padding: 0, borderLeft: THIN, borderRight: THIN }} />
+                <th colSpan={9} style={{ ...thBase, background: TOTAL_BG, height: "12px", padding: 0, borderLeft: THIN, borderRight: THIN }} />
               </tr>
             </thead>
             <tbody>
@@ -1017,6 +1064,9 @@ export function PdaPlanDocument({
                       <td style={tdBase}>
                         {s.has_data ? fmtNum0(s.difficultes?.filles) : ""}
                       </td>
+                      <td style={tdBase}>
+                        {s.has_data ? fmtNum0(s.difficultes?.garcons) : ""}
+                      </td>
                       {/* Mise à niveau / remédiation : saisies — « 00 »
                           uniquement si l'école a réellement enregistré
                           (has_remediation), case vide sinon (modèle :
@@ -1031,6 +1081,11 @@ export function PdaPlanDocument({
                           ? fmtNum0(s.mise_a_niveau?.filles)
                           : fmtDocNum(s.mise_a_niveau?.filles)}
                       </td>
+                      <td style={tdBase}>
+                        {s.has_remediation
+                          ? fmtNum0(s.mise_a_niveau?.garcons)
+                          : fmtDocNum(s.mise_a_niveau?.garcons)}
+                      </td>
                       <td style={{ ...tdBase, borderLeft: THICK }}>
                         {s.has_remediation
                           ? fmtNum0(s.remediation?.total)
@@ -1040,6 +1095,11 @@ export function PdaPlanDocument({
                         {s.has_remediation
                           ? fmtNum0(s.remediation?.filles)
                           : fmtDocNum(s.remediation?.filles)}
+                      </td>
+                      <td style={tdBase}>
+                        {s.has_remediation
+                          ? fmtNum0(s.remediation?.garcons)
+                          : fmtDocNum(s.remediation?.garcons)}
                       </td>
                     </tr>
                   ))}
@@ -1059,6 +1119,11 @@ export function PdaPlanDocument({
                     ? fmtNum0(plan.grand_total?.difficultes?.filles)
                     : ""}
                 </td>
+                <td style={{ ...tdBase, background: TOTAL_BG, fontWeight: 700 }}>
+                  {plan.grand_total?.has_data
+                    ? fmtNum0(plan.grand_total?.difficultes?.garcons)
+                    : ""}
+                </td>
                 <td style={{ ...tdBase, background: TOTAL_BG, fontWeight: 700, borderLeft: THICK }}>
                   {plan.grand_total?.has_remediation
                     ? fmtNum0(plan.grand_total?.mise_a_niveau?.total)
@@ -1069,6 +1134,11 @@ export function PdaPlanDocument({
                     ? fmtNum0(plan.grand_total?.mise_a_niveau?.filles)
                     : fmtDocNum(plan.grand_total?.mise_a_niveau?.filles)}
                 </td>
+                <td style={{ ...tdBase, background: TOTAL_BG, fontWeight: 700 }}>
+                  {plan.grand_total?.has_remediation
+                    ? fmtNum0(plan.grand_total?.mise_a_niveau?.garcons)
+                    : fmtDocNum(plan.grand_total?.mise_a_niveau?.garcons)}
+                </td>
                 <td style={{ ...tdBase, background: TOTAL_BG, fontWeight: 700, borderLeft: THICK }}>
                   {plan.grand_total?.has_remediation
                     ? fmtNum0(plan.grand_total?.remediation?.total)
@@ -1078,6 +1148,11 @@ export function PdaPlanDocument({
                   {plan.grand_total?.has_remediation
                     ? fmtNum0(plan.grand_total?.remediation?.filles)
                     : fmtDocNum(plan.grand_total?.remediation?.filles)}
+                </td>
+                <td style={{ ...tdBase, background: TOTAL_BG, fontWeight: 700 }}>
+                  {plan.grand_total?.has_remediation
+                    ? fmtNum0(plan.grand_total?.remediation?.garcons)
+                    : fmtDocNum(plan.grand_total?.remediation?.garcons)}
                 </td>
               </tr>
             </tbody>
@@ -1092,9 +1167,10 @@ export function PdaPlanDocument({
         d&apos;examen — architecture, en-tête et police (Calibri) du document
         officiel reçu. Calculs : « Présents (admis) » = élèves ayant atteint le
         seuil ; % Admis = Admis / Inscrits ; % Admis (Filles) = Admises /
-        Filles inscrites (formules du modèle) ; difficultés = présents non
-        admis aux 4 matières. Les écoles sans centre d&apos;examen sont
-        exclues (rattachement dans le module Écoles).
+        Filles inscrites ; % Admis (Garçons) = Admis garçons / Garçons
+        inscrits (formules du modèle) ; difficultés = présents non admis aux
+        4 matières. Les écoles sans centre d&apos;examen sont exclues
+        (rattachement dans le module Écoles).
       </p>
     </div>
   );

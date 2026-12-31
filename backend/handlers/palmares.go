@@ -7,12 +7,23 @@ package handlers
 // Principe : les moyennes PRÉCALCULÉES de student_session_results
 // (recomputeStudentSessionResult — Fix E) sont agrégées sur TOUTES les
 // sessions terminées d'un même événement d'évaluation
-// (eval_type + eval_number + year — 1 session = 1 école), puis
-// classées PAR NIVEAU FIN (nom de la classe : CP1, CP2, ..., CM2) et
-// PAR SEXE, toutes écoles confondues du périmètre de l'utilisateur :
+// (eval_type + eval_number + year), puis classées PAR NIVEAU FIN (nom de
+// la classe : CP1, CP2, ..., CM2) et PAR SEXE, dans le périmètre ÉCOLE de
+// l'utilisateur :
 //   - admin / inspector  : toute la DREN (toutes les écoles)
 //   - conseiller         : les écoles de SON secteur (users.sector_id)
 //   - director / teacher : SON école
+//
+// SESSIONS GLOBALES (Examen Blanc réseau — school_id = '') : la session
+// couvre TOUTES les écoles des centres ouverts. Elle est incluse dans
+// l'événement pour TOUS les rôles dès que l'utilisateur a un périmètre
+// représenté dans les résultats, mais le classement reste limité aux
+// écoles DU PÉRIMÈTRE (filtrage classe → école) : « chaque école doit être
+// capable de consulter et voir les résultats de l'examen blanc de son
+// école respective » — le directeur voit le top 10 de SON école (rangs
+// recalculés dans son périmètre), le conseiller les écoles de son secteur,
+// l'admin/l'inspection le classement réseau complet. Le compteur « N
+// écoles » reflète le périmètre (1 pour un directeur, réseau pour admin).
 //
 // Barèmes : échelle par niveau à la source (formule école — CP : Moyenne =
 // Σ notes / Σ coefficients → /10 ; CE et CM : Σ notes / (Σ coefficients / 2)
@@ -89,15 +100,26 @@ type palmaresEventInfo struct {
 // (validated) ou archivée (archived) — jamais draft/open/cancelled.
 var palmaresStatuses = []string{"closed", "validated", "archived"}
 
+// palmaresHasResultsSQL — sous-requête de participation à une session
+// GLOBALE : au moins une moyenne classable (has_average) dans une classe
+// dont l'école satisfait la condition passée (%s — filtrage du périmètre).
+const palmaresHasResultsSQL = "SELECT 1 FROM student_session_results sr " +
+        "JOIN classes c ON c.id = sr.class_id " +
+        "WHERE sr.session_id = evaluation_sessions.id AND sr.has_average = ? AND "
+
 // palmaresScope — périmètre SQL des sessions visibles par l'utilisateur
-// (même scoping que ListSessions : JOIN schools + filtre par rôle).
+// (même scoping que ListSessions : LEFT JOIN schools + filtre par rôle).
+// Les SESSIONS GLOBALES (school_id = '' — examen blanc réseau) sont
+// visibles dès que le périmètre de l'utilisateur est représenté dans les
+// résultats (école du directeur présente, secteur du conseiller présent) ;
+// le classement reste de toute façon filtré par école dans GetPalmares.
 // Renvoie (query, false) si un périmètre s'applique ; (nil, true) si le
 // périmètre est VIDE (conseiller sans secteur, directeur sans école) —
 // le handler répond alors une liste vide, sans erreur.
 func palmaresScope(r *http.Request) (*gorm.DB, bool) {
         role := ctxRole(r)
         q := database.DB.Model(&models.EvaluationSession{}).
-                Joins("JOIN schools ON schools.id = evaluation_sessions.school_id").
+                Joins("LEFT JOIN schools ON schools.id = evaluation_sessions.school_id").
                 Where("evaluation_sessions.status IN ?", palmaresStatuses)
         switch role {
         case "director", "teacher":
@@ -105,7 +127,10 @@ func palmaresScope(r *http.Request) (*gorm.DB, bool) {
                 if schoolID == "" {
                         return nil, true
                 }
-                q = q.Where("evaluation_sessions.school_id = ?", schoolID)
+                // Sessions de SON école + session GLOBALE dès que SON école
+                // a des résultats classables.
+                q = q.Where("(evaluation_sessions.school_id = ? OR (evaluation_sessions.school_id = '' AND EXISTS ("+
+                        palmaresHasResultsSQL+"c.school_id = ?)))", schoolID, true, schoolID)
         case models.RoleConseiller:
                 // v6 (session 34) — le conseiller consulte les écoles de SON
                 // secteur (schools.sector_id). Aucun secteur → périmètre vide.
@@ -113,34 +138,124 @@ func palmaresScope(r *http.Request) (*gorm.DB, bool) {
                 if sectorID == "" {
                         return nil, true
                 }
-                q = q.Where("schools.sector_id = ?", sectorID)
+                // Sessions des écoles de son secteur + session GLOBALE dès
+                // qu'UNE école de son secteur a des résultats.
+                q = q.Where("(schools.sector_id = ? OR (evaluation_sessions.school_id = '' AND EXISTS ("+
+                        palmaresHasResultsSQL+"c.school_id IN (SELECT id FROM schools WHERE sector_id = ?))))",
+                        sectorID, true, sectorID)
         }
         // admin / inspector : toute la DREN (aucun filtre supplémentaire —
-        // même convention que ListSessions).
+        // même convention que ListSessions) ; sessions globales incluses.
         return q, false
+}
+
+// palmaresEventAgg — agrégat SQL d'un événement (type + numéro + année).
+type palmaresEventAgg struct {
+        EvalType   string
+        EvalNumber int
+        Year       int
+        Schools    int64
 }
 
 // ListPalmaresEvents — GET /api/computation/palmares/events
 // Liste des événements d'évaluation classables du périmètre de
 // l'utilisateur : évaluations avec au moins une session terminée,
 // groupées par (eval_type, eval_number, year), avec le nombre d'écoles
-// participantes. Tri : année DESC, type (composition, exam_blanc,
+// participantes. Les sessions GLOBALES (examen blanc réseau) comptent
+// leurs écoles AVEC RÉSULTATS — dans le périmètre de l'utilisateur
+// (directeur : son école ; conseiller : son secteur ; admin/inspection :
+// réseau complet). Tri : année DESC, type (composition, exam_blanc,
 // autres), numéro ASC.
 func ListPalmaresEvents(w http.ResponseWriter, r *http.Request) {
         q, empty := palmaresScope(r)
-        events := []palmaresEvent{}
-        if !empty {
-                if err := q.
-                        Select("evaluation_sessions.eval_type, evaluation_sessions.eval_number, evaluation_sessions.year, COUNT(DISTINCT evaluation_sessions.school_id) AS schools").
-                        Group("evaluation_sessions.eval_type, evaluation_sessions.eval_number, evaluation_sessions.year").
-                        Order("evaluation_sessions.year DESC, " +
-                                "CASE evaluation_sessions.eval_type WHEN 'composition' THEN 0 WHEN 'exam_blanc' THEN 1 ELSE 2 END, " +
-                                "evaluation_sessions.eval_number ASC").
-                        Scan(&events).Error; err != nil {
-                        middleware.JSONError(w, "erreur de lecture des évaluations", http.StatusInternalServerError)
-                        return
+        if empty {
+                jsonResponse(w, http.StatusOK, map[string]interface{}{"events": []palmaresEvent{}, "count": 0})
+                return
+        }
+
+        // 1) Sessions rattachées à une école (1 session = 1 école) :
+        //    comptage direct des écoles distinctes.
+        perSchool := []palmaresEventAgg{}
+        if err := q.Where("evaluation_sessions.school_id <> ''").
+                Select("evaluation_sessions.eval_type, evaluation_sessions.eval_number, evaluation_sessions.year, COUNT(DISTINCT evaluation_sessions.school_id) AS schools").
+                Group("evaluation_sessions.eval_type, evaluation_sessions.eval_number, evaluation_sessions.year").
+                Scan(&perSchool).Error; err != nil {
+                middleware.JSONError(w, "erreur de lecture des évaluations", http.StatusInternalServerError)
+                return
+        }
+
+        // 2) Sessions GLOBALES (school_id = '') : écoles réellement
+        //    participantes (moyenne classable, classe → école), limitées au
+        //    périmètre — un directeur compte SON école, un conseiller ses
+        //    écoles, l'admin/inspection tout le réseau.
+        global := []palmaresEventAgg{}
+        gq := database.DB.Table("student_session_results sr").
+                Joins("JOIN evaluation_sessions es ON es.id = sr.session_id").
+                Joins("JOIN classes c ON c.id = sr.class_id").
+                Where("es.school_id = '' AND es.status IN ? AND sr.has_average = ?", palmaresStatuses, true)
+        switch ctxRole(r) {
+        case "director", "teacher":
+                if schoolID := ctxSchoolID(r); schoolID != "" {
+                        gq = gq.Where("c.school_id = ?", schoolID)
+                }
+        case models.RoleConseiller:
+                if sectorID := conseillerSectorID(r); sectorID != "" {
+                        gq = gq.Where("c.school_id IN (SELECT id FROM schools WHERE sector_id = ?)", sectorID)
                 }
         }
+        if err := gq.
+                Select("es.eval_type, es.eval_number, es.year, COUNT(DISTINCT c.school_id) AS schools").
+                Group("es.eval_type, es.eval_number, es.year").
+                Scan(&global).Error; err != nil {
+                middleware.JSONError(w, "erreur de lecture des évaluations", http.StatusInternalServerError)
+                return
+        }
+
+        // 3) Fusion des 2 agrégats (somme des écoles — une évaluation est
+        //    soit globale soit par école : jamais les deux à la fois).
+        byKey := map[string]*palmaresEvent{}
+        order := []string{}
+        add := func(t string, n int, y int, schools int64) {
+                key := fmt.Sprintf("%s|%d|%d", t, n, y)
+                if ev, ok := byKey[key]; ok {
+                        ev.Schools += schools
+                        return
+                }
+                byKey[key] = &palmaresEvent{EvalType: t, EvalNumber: n, Year: y, Schools: schools}
+                order = append(order, key)
+        }
+        for _, ev := range perSchool {
+                add(ev.EvalType, ev.EvalNumber, ev.Year, ev.Schools)
+        }
+        for _, ev := range global {
+                add(ev.EvalType, ev.EvalNumber, ev.Year, ev.Schools)
+        }
+        events := make([]palmaresEvent, 0, len(order))
+        for _, key := range order {
+                events = append(events, *byKey[key])
+        }
+        // Tri du modèle SQL (année DESC, type composition → exam_blanc →
+        // autres, numéro ASC).
+        typeRank := func(t string) int {
+                switch t {
+                case "composition":
+                        return 0
+                case "exam_blanc":
+                        return 1
+                default:
+                        return 2
+                }
+        }
+        sort.Slice(events, func(i, j int) bool {
+                if events[i].Year != events[j].Year {
+                        return events[i].Year > events[j].Year
+                }
+                ri, rj := typeRank(events[i].EvalType), typeRank(events[j].EvalType)
+                if ri != rj {
+                        return ri < rj
+                }
+                return events[i].EvalNumber < events[j].EvalNumber
+        })
         jsonResponse(w, http.StatusOK, map[string]interface{}{"events": events, "count": len(events)})
 }
 
@@ -223,10 +338,20 @@ func GetPalmares(w http.ResponseWriter, r *http.Request) {
                         classMap[c.ID] = c
                 }
         }
+        // Écoles : celles des CLASSES des résultats (une session GLOBALE
+        // n'a pas d'école propre — l'école de chaque élève vient de sa
+        // classe, le nom affiché « ÉCOLE » doit donc être le sien).
         schoolMap := map[string]models.School{}
         schoolIDSet := map[string]bool{}
         for _, s := range sessions {
-                schoolIDSet[s.SchoolID] = true
+                if s.SchoolID != "" {
+                        schoolIDSet[s.SchoolID] = true
+                }
+        }
+        for _, c := range classMap {
+                if c.SchoolID != "" {
+                        schoolIDSet[c.SchoolID] = true
+                }
         }
         if len(schoolIDSet) > 0 {
                 ids := make([]string, 0, len(schoolIDSet))
@@ -273,10 +398,33 @@ func GetPalmares(w http.ResponseWriter, r *http.Request) {
                 }
         }
 
+        // Périmètre ÉCOLE des résultats : les sessions GLOBALES (examen
+        // blanc réseau) couvrent toutes les écoles participantes — le
+        // classement n'agrège que les écoles DU PÉRIMÈTRE de l'utilisateur
+        // (directeur/enseignant : SON école ; conseiller : son secteur ;
+        // admin/inspection : réseau complet). Vide = aucun filtre.
+        visibleSchools := map[string]bool{}
+        switch ctxRole(r) {
+        case "director", "teacher":
+                if schoolID := ctxSchoolID(r); schoolID != "" {
+                        visibleSchools[schoolID] = true
+                }
+        case models.RoleConseiller:
+                if sectorID := conseillerSectorID(r); sectorID != "" {
+                        var ids []string
+                        database.DB.Model(&models.School{}).Where("sector_id = ?", sectorID).Pluck("id", &ids)
+                        for _, id := range ids {
+                                visibleSchools[id] = true
+                        }
+                }
+        }
+
         // 4) Groupement (niveau fin = nom de classe, sexe F/M).
         filles := map[string][]palmaresEntry{}
         garcons := map[string][]palmaresEntry{}
         levelSet := map[string]bool{}
+        rankedSchools := map[string]bool{} // écoles représentées dans le classement
+        studentsRanked := 0
         for studentID, rec := range best {
                 st, ok := studentsMap[studentID]
                 if !ok {
@@ -284,6 +432,11 @@ func GetPalmares(w http.ResponseWriter, r *http.Request) {
                 }
                 cls, ok := classMap[rec.classID]
                 if !ok {
+                        continue
+                }
+                school := schoolMap[cls.SchoolID]
+                // Filtrage par école du périmètre (sessions globales).
+                if len(visibleSchools) > 0 && !visibleSchools[school.ID] {
                         continue
                 }
                 // Niveau fin = NOM de la classe (CP1..CM2) — class_level ne
@@ -296,7 +449,6 @@ func GetPalmares(w http.ResponseWriter, r *http.Request) {
                         continue
                 }
                 gender := strings.ToUpper(strings.TrimSpace(st.Gender))
-                school := schoolMap[cls.SchoolID]
                 sector := ""
                 if school.SectorID != nil {
                         sector = sectorMap[*school.SectorID]
@@ -310,6 +462,8 @@ func GetPalmares(w http.ResponseWriter, r *http.Request) {
                         AverageScale: rec.scale,
                 }
                 levelSet[level] = true
+                rankedSchools[school.ID] = true
+                studentsRanked++
                 switch gender {
                 case "F":
                         filles[level] = append(filles[level], entry)
@@ -378,8 +532,11 @@ func GetPalmares(w http.ResponseWriter, r *http.Request) {
                         EvalType:   evalType,
                         EvalNumber: evalNumber,
                         Year:       year,
-                        Schools:    len(schoolIDSet),
-                        Students:   len(best),
+                        // Écoles et élèves RÉELLEMENT représentés dans le
+                        // classement (après filtrage du périmètre école —
+                        // 1 école pour un directeur, le réseau pour admin).
+                        Schools:  len(rankedSchools),
+                        Students: studentsRanked,
                 },
                 "levels": levels,
         })

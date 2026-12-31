@@ -12,15 +12,21 @@ package handlers
 //   DICTEE, EVEIL AU MILIEU » :
 //   une ligne par école, GROUPÉES PAR CENTRE D'EXAMEN, avec par discipline
 //   (Exploitation de texte, Mathématiques, Dictée, Eveil au milieu) :
-//     Total (inscrits) | Filles (inscrites) | Présents (admis) | % Admis |
-//     Admis (Filles) | % Admis (Filles)
+//     Total (inscrits) | Filles (inscrites) | Garçons (inscrits) |
+//     Présents (admis) | % Admis | Admis (Filles) | % Admis (Filles) |
+//     Admis (Garçons) | % Admis (Garçons)
 //   Formules du MODÈLE REÇU (vérifiées sur sa ligne TOTAL : 1105/1238 =
 //   89,26 % ; 579/622 = 93,09 %) — la colonne « Présents (admis) » porte
 //   les ADMIS (élèves présents ayant atteint le seuil de maîtrise de la
 //   discipline), les non admis restent déductibles (présents évalués −
 //   admis, et alimentent les difficultés de la section B) :
-//     % Admis          = Admis / Inscrits
-//     % Admis (Filles) = Admises / Filles inscrites
+//     % Admis            = Admis / Inscrits
+//     % Admis (Filles)   = Admises / Filles inscrites
+//     % Admis (Garçons)  = Admis garçons / Garçons inscrits
+//   Colonnes Garçons (inscrits, admis, %) ajoutées à la demande : « ajouter
+//   après la colonne des filles la colonne des garçons, ajouter aussi
+//   admis (garçons) et % admis (garçons) » — les effectifs garçons sont
+//   suivis à l'identique des filles dans tous les compteurs.
 //   Périmètre : seules les écoles rattachées à un CENTRE D'EXAMEN figurent
 //   dans le document (directive IEPP) ; les écoles sans centre sont
 //   signalées à l'écran (warnings, jamais imprimés) pour rattachement
@@ -67,10 +73,11 @@ import (
 
 // planDisciplineStats — stats de maîtrise d'une discipline (section A).
 type planDisciplineStats struct {
-        Presents       pdaCountRow `json:"presents"`
-        Admis          pdaCountRow `json:"admis"`
-        PctAdmis       float64     `json:"pct_admis"`        // Admis / Inscrits (modèle reçu)
-        PctAdmisFilles float64     `json:"pct_admis_filles"` // Admises / Filles inscrites
+        Presents        pdaCountRow `json:"presents"`
+        Admis           pdaCountRow `json:"admis"`
+        PctAdmis        float64     `json:"pct_admis"`          // Admis / Inscrits (modèle reçu)
+        PctAdmisFilles  float64     `json:"pct_admis_filles"`   // Admises / Filles inscrites
+        PctAdmisGarcons float64     `json:"pct_admis_garcons"` // Admis garçons / Garçons inscrits
 }
 
 // planSchoolRow — une ligne école des documents A et B (et l'agrégat
@@ -82,7 +89,8 @@ type planSchoolRow struct {
         HasData     bool                            `json:"has_data"` // évaluation suivie + classe CM2 + notes
         Inscrits    pdaCountRow                     `json:"inscrits"`
         Disciplines map[string]*planDisciplineStats `json:"disciplines"` // exploitation | math | dictee | eveil
-        // Section B — effectifs Total | Filles (architecture du document reçu).
+        // Section B — effectifs Total | Filles | Garçons (colonne Garçons
+        // ajoutée après Filles à la demande, même convention que la section A).
         Difficultes pdaCountRow `json:"difficultes"`
         MiseANiveau pdaCountRow `json:"mise_a_niveau"`
         Remediation pdaCountRow `json:"remediation"`
@@ -484,12 +492,14 @@ func GetPDAPlanAction(w http.ResponseWriter, r *http.Request) {
 
                 // Pourcentages de la section A — formule du modèle reçu
                 // (% Admis = Admis / Inscrits ; % Admis Filles = Admises /
-                // Filles inscrites), recalculables depuis les colonnes
+                // Filles inscrites ; % Admis Garçons = Admis garçons /
+                // Garçons inscrits), recalculables depuis les colonnes
                 // imprimées.
                 for _, key := range planActionDisciplines {
                         disc := row.Disciplines[key]
                         disc.PctAdmis = pct1(disc.Admis.Total, row.Inscrits.Total)
                         disc.PctAdmisFilles = pct1(disc.Admis.Filles, row.Inscrits.Filles)
+                        disc.PctAdmisGarcons = pct1(disc.Admis.Garcons, row.Inscrits.Garcons)
                 }
         }
 
@@ -621,6 +631,7 @@ func aggregatePlanRows(rows []planSchoolRow) planSchoolRow {
                 d := tot.Disciplines[key]
                 d.PctAdmis = pct1(d.Admis.Total, tot.Inscrits.Total)
                 d.PctAdmisFilles = pct1(d.Admis.Filles, tot.Inscrits.Filles)
+                d.PctAdmisGarcons = pct1(d.Admis.Garcons, tot.Inscrits.Garcons)
         }
         return tot
 }

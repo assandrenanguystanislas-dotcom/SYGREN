@@ -1434,7 +1434,8 @@ export interface PdaRemediation {
 // (GET /api/pda/plan-action) — toutes les écoles du périmètre pour UNE
 // évaluation (année + numéro + type), groupées par CENTRE D'EXAMEN.
 
-// Effectifs Total | Filles (architecture de la section B du document reçu)
+// Effectifs Total | Filles | Garçons (colonne Garçons ajoutée après Filles
+// à la demande — même convention dans les sections A et B du document)
 export interface PdaPlanCountTF {
   total: number;
   filles: number;
@@ -1442,14 +1443,16 @@ export interface PdaPlanCountTF {
 }
 
 // Stats de maîtrise d'une discipline (section A) — colonnes du modèle
-// officiel : Total | Filles | Présents (admis) | % Admis | Admis (Filles) |
-// % Admis (Filles). « admis » = élèves présents ayant atteint le seuil :
+// officiel : Total | Filles | Garçons | Présents (admis) | % Admis |
+// Admis (Filles) | % Admis (Filles) | Admis (Garçons) | % Admis (Garçons).
+// « admis » = élèves présents ayant atteint le seuil :
 // c'est cette valeur que porte la colonne « Présents (admis) » du modèle.
 export interface PdaPlanDisciplineStats {
   presents: PdaCountRow;
   admis: PdaCountRow;
   pct_admis: number; // Admis / Inscrits (formule du modèle reçu)
   pct_admis_filles: number; // Admises / Filles inscrites (modèle reçu)
+  pct_admis_garcons: number; // Admis garçons / Garçons inscrits (même formule)
 }
 
 // Une ligne école des sections A et B (et l'agrégat TOTAL d'un groupe)
