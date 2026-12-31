@@ -146,6 +146,21 @@ func GetReleveData(w http.ResponseWriter, r *http.Request) {
                 return
         }
 
+        // Session EXAMEN BLANC GLOBALE + directeur : la classe visée doit
+        // appartenir à une école de SON centre ouvert (le chef de centre
+        // supervise son centre, jamais les autres centres).
+        if session.SchoolID == "" && ctxRole(r) == "director" {
+                var cls models.Class
+                if err := database.DB.First(&cls, "id = ?", classID).Error; err != nil {
+                        middleware.JSONError(w, "classe introuvable", http.StatusBadRequest)
+                        return
+                }
+                if !globalSessionSchoolAllowed("director", ctxSchoolID(r), session.ID, cls.SchoolID) {
+                        middleware.JSONError(w, "accès refusé : cette classe n'appartient pas à votre centre d'examen", http.StatusForbidden)
+                        return
+                }
+        }
+
         // 2..11 — construction partagée (portail parent : GetParentPeriodBulletin)
         data, err := buildReleveData(*session, classID)
         if err != nil {
@@ -162,19 +177,30 @@ func GetReleveData(w http.ResponseWriter, r *http.Request) {
 func buildReleveData(session models.EvaluationSession, classID string) (ReleveData, error) {
         var zero ReleveData
 
-        // 2. Charger l'école + l'IEP
-        var school models.School
-        if err := database.DB.First(&school, "id = ?", session.SchoolID).Error; err != nil {
-                return zero, fmt.Errorf("école introuvable")
-        }
-        var iep models.IEP
-        _ = database.DB.First(&iep, "id = ?", school.IEPID).Error
-
-        // 3. Charger la classe (vérifier qu'elle appartient à l'école de la session)
+        // 3. Charger la classe d'abord — pour une session EXAMEN BLANC GLOBALE
+        // (« une seule session concerne tous les centres donc toutes les
+        // écoles », school_id vide), l'école est celle de la CLASSE demandée.
         var class models.Class
         if err := database.DB.First(&class, "id = ?", classID).Error; err != nil {
                 return zero, fmt.Errorf("classe introuvable")
         }
+
+        // 2. Charger l'école + l'IEP
+        var school models.School
+        if session.SchoolID != "" {
+                if err := database.DB.First(&school, "id = ?", session.SchoolID).Error; err != nil {
+                        return zero, fmt.Errorf("école introuvable")
+                }
+        } else {
+                if err := database.DB.First(&school, "id = ?", class.SchoolID).Error; err != nil {
+                        return zero, fmt.Errorf("école introuvable")
+                }
+        }
+        var iep models.IEP
+        _ = database.DB.First(&iep, "id = ?", school.IEPID).Error
+
+        // Vérifier que la classe appartient à l'école de la session (toujours
+        // vrai pour les sessions globales : école = école de la classe)
         if class.SchoolID != school.ID {
                 return zero, fmt.Errorf("la classe n'appartient pas à l'école de la session")
         }
@@ -447,8 +473,24 @@ func ListReleveClasses(w http.ResponseWriter, r *http.Request) {
         // ordre scolaire naturel (CP1 < CP2 < CE1 < CE2 < CM1 < CM2).
         // NB : ORDER BY level ASC donnerait CE<CM<CP (alphabétique) — pas la
         // progression scolaire. On utilise un CASE pour forcer CP<CE<CM.
+        //
+        // Session EXAMEN BLANC GLOBALE : la session ne porte pas d'école — la
+        // cible est fournie par school_id (l'école choisie dans le filtre École
+        // du centre). Le directeur est limité aux écoles de SON centre ouvert.
+        targetSchoolID := session.SchoolID
+        if session.SchoolID == "" {
+                targetSchoolID = r.URL.Query().Get("school_id")
+                if targetSchoolID == "" {
+                        middleware.JSONError(w, "session Examen Blanc globale : précisez school_id (école du centre visée)", http.StatusBadRequest)
+                        return
+                }
+                if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), session.ID, targetSchoolID) {
+                        middleware.JSONError(w, "accès refusé : cette école n'appartient pas à un centre d'examen ouvert pour cette session", http.StatusForbidden)
+                        return
+                }
+        }
         var classes []models.Class
-        if err := database.DB.Where("school_id = ? AND active = ?", session.SchoolID, true).
+        if err := database.DB.Where("school_id = ? AND active = ?", targetSchoolID, true).
                 Order("CASE level WHEN 'CP' THEN 1 WHEN 'CE' THEN 2 WHEN 'CM' THEN 3 ELSE 4 END, name ASC").
                 Find(&classes).Error; err != nil {
                 middleware.JSONError(w, "erreur récupération classes", http.StatusInternalServerError)
@@ -498,6 +540,6 @@ func ListReleveClasses(w http.ResponseWriter, r *http.Request) {
         jsonResponse(w, http.StatusOK, map[string]interface{}{
                 "classes":   result,
                 "count":     len(result),
-                "school_id": session.SchoolID,
+                "school_id": targetSchoolID,
         })
 }

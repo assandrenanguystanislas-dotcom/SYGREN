@@ -65,10 +65,29 @@ type SessionWithDetails struct {
 // Avec l'Approche A, les sessions sont rattachées à une école (school_id).
 // Le filtrage par périmètre se fait via JOIN schools (pour l'IEP) ou directement
 // par school_id (pour le director/teacher).
+const globalExamBlancCond = "(evaluation_sessions.school_id = '' AND evaluation_sessions.eval_type = 'exam_blanc' AND evaluation_sessions.cancelled_at IS NULL)"
+
 func ListSessions(w http.ResponseWriter, r *http.Request) {
         role := ctxRole(r)
-        query := database.DB.Model(&models.EvaluationSession{}).
-                Joins("JOIN schools ON schools.id = evaluation_sessions.school_id")
+        // NB : PAS de JOIN schools au niveau global — les sessions EXAMEN BLANC
+        // GLOBALES (« une seule session concerne tous les centres donc toutes
+        // les écoles ») ne portent PAS de school_id. Le JOIN n'est ajouté que
+        // pour le conseiller (filtrage par secteur via schools.sector_id).
+        query := database.DB.Model(&models.EvaluationSession{})
+
+        // global=1 : UNIQUEMENT les sessions Examen Blanc globales (une seule
+        // session pour tous les centres) — utilisées par la saisie des notes
+        // (sélection de la session sans choisir d'école) et le formulaire de
+        // création (avertissement anti-doublon).
+        if r.URL.Query().Get("global") == "1" {
+                query = query.Where(globalExamBlancCond)
+                if role == "teacher" {
+                        // L'enseignant ne saisit pas les examens blancs (chef de
+                        // centre / directeur uniquement) — liste vide.
+                        jsonResponse(w, http.StatusOK, map[string]interface{}{"sessions": []interface{}{}, "count": 0})
+                        return
+                }
+        }
 
         switch role {
         case "director":
@@ -83,25 +102,42 @@ func ListSessions(w http.ResponseWriter, r *http.Request) {
                 // s'affichent pour la saisie des notes »). Les compositions
                 // restent dans le périmètre de chaque école ; sans filtre
                 // explicite (ou école hors centre), comportement historique.
-                if req := r.URL.Query().Get("school_id"); req != "" && req != schoolID &&
-                        sameExamCenter(schoolID, req) {
-                        query = query.Where("evaluation_sessions.school_id = ? AND evaluation_sessions.eval_type = ?",
-                                req, "exam_blanc")
+                // Dans les DEUX cas, la session Examen Blanc GLOBALE (unique)
+                // est toujours visible : elle concerne toutes les écoles.
+                if req := r.URL.Query().Get("school_id"); req != "" && req != schoolID {
+                        if sameExamCenter(schoolID, req) {
+                                // Même centre d'examen : sessions EXAMEN BLANC de
+                                // cette école + session globale (elle concerne
+                                // toutes les écoles du centre).
+                                query = query.Where(
+                                        "(evaluation_sessions.school_id = ? AND evaluation_sessions.eval_type = ?) OR "+globalExamBlancCond,
+                                        req, "exam_blanc")
+                        } else {
+                                // Hors périmètre (école d'un autre centre ou hors
+                                // centre) : intersection vide — rien n'est élargi
+                                // (comportement historique conservé).
+                                query = query.Where("evaluation_sessions.school_id = ?", schoolID)
+                                query = query.Where("evaluation_sessions.school_id = ?", req)
+                        }
                 } else {
-                        query = query.Where("evaluation_sessions.school_id = ?", schoolID)
+                        query = query.Where(
+                                "(evaluation_sessions.school_id = ? OR "+globalExamBlancCond+")", schoolID)
                 }
         case models.RoleConseiller:
                 // v6 (session 34) — le conseiller consulte les sessions des
-                // écoles de SON secteur (JOIN schools déjà présent : filtre
-                // sur schools.sector_id). Aucun secteur → liste vide.
+                // écoles de SON secteur (JOIN schools : filtre sur
+                // schools.sector_id). Aucun secteur → liste vide. Les sessions
+                // globales (sans école) restent hors de son périmètre.
                 sectorID := conseillerSectorID(r)
                 if sectorID == "" {
                         jsonResponse(w, http.StatusOK, map[string]interface{}{"sessions": []interface{}{}, "count": 0})
                         return
                 }
-                query = query.Where("schools.sector_id = ?", sectorID)
+                query = query.Joins("JOIN schools ON schools.id = evaluation_sessions.school_id").
+                        Where("schools.sector_id = ?", sectorID)
         case "teacher":
-                // L'enseignant voit les sessions de son école
+                // L'enseignant voit les sessions de son école (les examens
+                // blancs globaux sont saisis par le chef de centre / directeur)
                 schoolID := ctxSchoolID(r)
                 if schoolID == "" {
                         // Pas de school_id dans le JWT : fallback via une classe enseignée
@@ -114,6 +150,14 @@ func ListSessions(w http.ResponseWriter, r *http.Request) {
                         schoolID = cls.SchoolID
                 }
                 query = query.Where("evaluation_sessions.school_id = ?", schoolID)
+        default:
+                // admin/inspector : toutes les sessions. Avec un filtre école
+                // explicite, la session Examen Blanc GLOBALE reste visible
+                // (elle concerne aussi cette école).
+                if v := r.URL.Query().Get("school_id"); v != "" {
+                        query = query.Where(
+                                "(evaluation_sessions.school_id = ? OR "+globalExamBlancCond+")", v)
+                }
         }
 
         // Filtres optionnels : année, mois, école
@@ -123,7 +167,10 @@ func ListSessions(w http.ResponseWriter, r *http.Request) {
         if v := r.URL.Query().Get("month"); v != "" {
                 query = query.Where("evaluation_sessions.month = ?", v)
         }
-        if v := r.URL.Query().Get("school_id"); v != "" {
+        if v := r.URL.Query().Get("school_id"); v != "" && role != "admin" && role != "inspector" && role != "director" {
+                // NB : pour admin/inspector, le filtre école a déjà été appliqué
+                // dans le switch (avec conservation des sessions globales) ; le
+                // directeur idem (périmètre + sessions globales dans le switch).
                 query = query.Where("evaluation_sessions.school_id = ?", v)
         }
 
@@ -161,6 +208,33 @@ func ListSessions(w http.ResponseWriter, r *http.Request) {
         for _, s := range sessions {
                 var d SessionWithDetails
                 d.EvaluationSession = s
+                // Session EXAMEN BLANC GLOBALE (school_id vide — « une seule
+                // session concerne tous les centres donc toutes les écoles ») :
+                // pas d'école rattachée ; les élèves attendus sont ceux des
+                // écoles des centres OUVERTS dans la session (CM2).
+                if s.SchoolID == "" {
+                        d.SchoolName = "Session globale — tous les centres"
+                        schoolIDs := openedCenterSchoolIDs(s.ID)
+                        if len(schoolIDs) > 0 {
+                                database.DB.Model(&models.Class{}).
+                                        Where("school_id IN ? AND active = ?", schoolIDs, true).
+                                        Count(&d.ClassCount)
+                                database.DB.Model(&models.Student{}).
+                                        Joins("JOIN classes ON classes.id = students.class_id").
+                                        Where("classes.school_id IN ? AND classes.active = ?", schoolIDs, true).
+                                        Count(&d.StudentCount)
+                        }
+                        database.DB.Model(&models.Subject{}).Count(&d.SubjectCount)
+                        database.DB.Model(&models.Grade{}).Where("session_id = ?", s.ID).Count(&d.GradedCount)
+                        database.DB.Model(&models.Grade{}).Where("session_id = ? AND is_draft = true", s.ID).Count(&d.DraftCount)
+                        database.DB.Model(&models.SessionExemption{}).Where("session_id = ?", s.ID).Count(&d.ExemptionCount)
+                        expected := d.StudentCount * d.SubjectCount
+                        if expected > 0 {
+                                d.CompletionRate = float64(d.GradedCount) / float64(expected) * 100
+                        }
+                        result = append(result, d)
+                        continue
+                }
                 // Détails de l'école
                 var school models.School
                 if err := database.DB.First(&school, "id = ?", s.SchoolID).Error; err == nil {
@@ -224,6 +298,14 @@ type CreateSessionRequest struct {
 //   - admin : toutes les écoles
 //   - director : uniquement son école
 //   - inspector/teacher : pas de création (403)
+//
+// EXAMEN BLANC — SESSION GLOBALE (« chaque école ne doit pas avoir sa session
+// en ce qui concerne les examens blancs. Une seule session concerne tous les
+// centres donc toutes les écoles ») : l'Examen Blanc est créé SANS école
+// (school_id = '' — school_id éventuellement fourni ignoré). Unicité globale
+// par (année, type, numéro) — une seule session pour tous les centres ; le
+// chef de centre ouvre ensuite son centre dans la saisie des notes
+// (POST /api/sessions/{id}/open-center) pour enclencher ses écoles.
 func CreateSession(w http.ResponseWriter, r *http.Request) {
         defer InvalidateDashboardCache() // Fix C: écriture session → invalidate cache dashboard
         var req CreateSessionRequest
@@ -231,15 +313,25 @@ func CreateSession(w http.ResponseWriter, r *http.Request) {
                 middleware.JSONError(w, "payload invalide", http.StatusBadRequest)
                 return
         }
-        if req.SchoolID == "" || req.Month < 1 || req.Month > 12 || req.Year < 2020 {
-                middleware.JSONError(w, "school_id, month (1-12) et year requis", http.StatusBadRequest)
-                return
-        }
         if req.EvalType == "" {
                 req.EvalType = "composition"
         }
         if req.EvalType != "composition" && req.EvalType != "exam_blanc" && req.EvalType != "composition_passage" {
                 middleware.JSONError(w, "eval_type invalide (composition|exam_blanc|composition_passage)", http.StatusBadRequest)
+                return
+        }
+        // Examen Blanc : session GLOBALE — aucune école n'est rattachée
+        // (« chaque école ne doit pas avoir sa session »).
+        if req.EvalType == "exam_blanc" {
+                req.SchoolID = ""
+        }
+        if req.Month < 1 || req.Month > 12 || req.Year < 2020 {
+                middleware.JSONError(w, "month (1-12) et year requis", http.StatusBadRequest)
+                return
+        }
+        if req.SchoolID == "" && req.EvalType != "exam_blanc" {
+                // Seule la session Examen Blanc GLOBALE se crée sans école.
+                middleware.JSONError(w, "school_id, month (1-12) et year requis", http.StatusBadRequest)
                 return
         }
         if req.EvalNumber < 1 {
@@ -264,29 +356,45 @@ func CreateSession(w http.ResponseWriter, r *http.Request) {
                 return
         }
 
-        // Vérifier que l'école existe
-        var school models.School
-        if err := database.DB.First(&school, "id = ?", req.SchoolID).Error; err != nil {
-                middleware.JSONError(w, "école introuvable", http.StatusBadRequest)
-                return
+        // Vérifier que l'école existe (sessions rattachées à une école — la
+        // session Examen Blanc GLOBALE n'a pas d'école)
+        if req.EvalType != "exam_blanc" {
+                var school models.School
+                if err := database.DB.First(&school, "id = ?", req.SchoolID).Error; err != nil {
+                        middleware.JSONError(w, "école introuvable", http.StatusBadRequest)
+                        return
+                }
         }
 
-        // RBAC : director ne peut créer que pour son école
+        // RBAC : director ne peut créer que pour son école (la session Examen
+        // Blanc globale peut être créée par l'admin OU un directeur — elle est
+        // unique, l'unicité ci-dessous empêche les doublons)
         role := ctxRole(r)
-        if role == "director" {
+        if role == "director" && req.EvalType != "exam_blanc" {
                 if ctxSchoolID(r) == "" || req.SchoolID != ctxSchoolID(r) {
                         middleware.JSONError(w, "vous ne pouvez créer des sessions que pour votre école", http.StatusForbidden)
                         return
                 }
         }
+        if role != "admin" && role != "director" {
+                middleware.JSONError(w, "accès refusé", http.StatusForbidden)
+                return
+        }
 
-        // Unicité : 1 session par (école, année, type, numéro)
+        // Unicité : 1 session par (école, année, type, numéro) — la session
+        // Examen Blanc est GLOBALE : unicité par (année, type, numéro) sans
+        // école, UNE seule session pour tous les centres/toutes les écoles.
         var count int64
         database.DB.Model(&models.EvaluationSession{}).
                 Where("school_id = ? AND year = ? AND eval_type = ? AND eval_number = ?",
                         req.SchoolID, req.Year, req.EvalType, req.EvalNumber).
                 Count(&count)
         if count > 0 {
+                if req.EvalType == "exam_blanc" {
+                        middleware.JSONError(w, fmt.Sprintf("la session %s N°%d %d existe déjà — UNE SEULE session Examen Blanc pour tous les centres : ouvrez votre centre dans la saisie des notes",
+                                evalTypeLabel(req.EvalType), req.EvalNumber, req.Year), http.StatusConflict)
+                        return
+                }
                 middleware.JSONError(w, fmt.Sprintf("une session %s N°%d existe déjà pour cette école/année",
                         evalTypeLabel(req.EvalType), req.EvalNumber), http.StatusConflict)
                 return
@@ -344,12 +452,9 @@ func CreateSession(w http.ResponseWriter, r *http.Request) {
         // dans le plan (les brouillons y entreront à leur publication).
         pdaAutoSubscribeSession(&session)
 
-        // Examen Blanc : seul le CM2 passe l'Examen Blanc. On exempté
-        // automatiquement toutes les autres classes (CP1, CP2, CE1, CE2, CM1)
-        // pour qu'elles n'apparaissent pas dans les résultats ni la saisie.
-        if req.EvalType == "exam_blanc" {
-                exemptNonCm2Classes(session.ID, req.SchoolID)
-        }
+        // Examen Blanc GLOBALE : PAS d'exemptation ici (aucune école rattachée).
+        // L'ouverture d'un centre (OpenExamCenter) exemptera automatiquement
+        // les classes non-CM2 de TOUTES les écoles du centre ouvert.
 
         jsonResponse(w, http.StatusCreated, session)
 }
@@ -498,6 +603,14 @@ func UpdateChefCentre(w http.ResponseWriter, r *http.Request) {
                 middleware.JSONError(w, "le chef de centre concerne uniquement les sessions Examen Blanc", http.StatusConflict)
                 return
         }
+        // Session Examen Blanc GLOBALE (une seule pour tous les centres) : le
+        // chef de centre n'est PAS une propriété de la session — il est
+        // enregistré par l'OUVERTURE de son centre (POST open-center), avec un
+        // chef commun à toutes les écoles du centre ouvert.
+        if session.SchoolID == "" {
+                middleware.JSONError(w, "session Examen Blanc globale : ouvrez votre centre dans la saisie des notes (choix du centre + nom du chef de centre)", http.StatusConflict)
+                return
+        }
         switch session.Status {
         case "draft", "open", "closed":
                 // OK — phase de travail
@@ -563,6 +676,221 @@ func UpdateChefCentre(w http.ResponseWriter, r *http.Request) {
         jsonResponse(w, http.StatusOK, session)
 }
 
+// OpenCenterRequest — payload de l'OUVERTURE d'un centre d'examen dans une
+// session Examen Blanc GLOBALE (« l'ouverture d'un centre enclenche toutes
+// les écoles d'un centre avec un chef de centre commun à toutes les écoles
+// de ce centre »).
+type OpenCenterRequest struct {
+        ExamCenterID   string `json:"exam_center_id"`   // centre à ouvrir (obligatoire)
+        ChefCentreName string `json:"chef_centre_name"` // nom & prénoms du chef (obligatoire)
+}
+
+// OpenExamCenter — POST /api/sessions/{id}/open-center
+//
+// Le chef de centre choisit son centre et écrit son nom : l'ouverture
+//   - enregistre la participation (session_exam_centers, unique par
+//     session+centre — ré-ouvrir corrige simplement le nom du chef) ;
+//   - ENCLENCHE toutes les écoles rattachées au centre : leurs classes
+//     non-CM2 sont exemptées automatiquement (seul le CM2 passe l'examen
+//     blanc), leurs élèves CM2 deviennent saisissables ;
+//   - propage le nom du chef au centre (exam_centers.chef_centre_name) —
+//     « son nom est inscrit sur tous les relevés de ce centre ».
+//
+// RBAC : admin (tous les centres) ; director dont l'école est rattachée AU
+// CENTRE ouvert (le chef de centre est un directeur du centre). Les
+// enseignants/inspecteurs/conseillers ne peuvent pas ouvrir un centre.
+func OpenExamCenter(w http.ResponseWriter, r *http.Request) {
+        defer InvalidateDashboardCache()
+        id := chi.URLParam(r, "id")
+        var req OpenCenterRequest
+        if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+                middleware.JSONError(w, "payload invalide", http.StatusBadRequest)
+                return
+        }
+        chefName := strings.TrimSpace(req.ChefCentreName)
+        if req.ExamCenterID == "" || chefName == "" {
+                middleware.JSONError(w, "exam_center_id et chef_centre_name sont obligatoires", http.StatusBadRequest)
+                return
+        }
+        if len(chefName) > 120 {
+                middleware.JSONError(w, "le nom du chef de centre est trop long (120 caractères max)", http.StatusBadRequest)
+                return
+        }
+
+        var session models.EvaluationSession
+        if err := database.DB.First(&session, "id = ?", id).Error; err != nil {
+                middleware.JSONError(w, "session introuvable", http.StatusNotFound)
+                return
+        }
+        // L'ouverture ne concerne que la session Examen Blanc GLOBALE
+        // (« une seule session concerne tous les centres donc toutes les
+        // écoles ») — les sessions rattachées à une école gardent le
+        // formulaire historique « Chef de centre » (PUT chef-centre).
+        if session.EvalType != "exam_blanc" || session.SchoolID != "" {
+                middleware.JSONError(w, "l'ouverture d'un centre concerne uniquement la session Examen Blanc GLOBALE", http.StatusConflict)
+                return
+        }
+        switch session.Status {
+        case "draft", "open", "closed":
+                // OK — phase de travail
+        default:
+                middleware.JSONError(w, "session "+session.Status+" : l'ouverture d'un centre n'est plus possible", http.StatusConflict)
+                return
+        }
+
+        // RBAC
+        role := ctxRole(r)
+        switch role {
+        case "admin":
+                // tous les centres
+        case "director":
+                // Le chef de centre est un directeur du centre qu'il ouvre :
+                // son école doit être rattachée à CE centre (module Écoles).
+                if ctxSchoolID(r) == "" || schoolExamCenterID(ctxSchoolID(r)) != req.ExamCenterID {
+                        middleware.JSONError(w, "accès refusé : vous ne pouvez ouvrir que le centre d'examen de votre école", http.StatusForbidden)
+                        return
+                }
+        default:
+                middleware.JSONError(w, "accès refusé", http.StatusForbidden)
+                return
+        }
+
+        // Le centre doit exister
+        var center models.ExamCenter
+        if err := database.DB.First(&center, "id = ?", req.ExamCenterID).Error; err != nil {
+                middleware.JSONError(w, "centre d'examen introuvable", http.StatusBadRequest)
+                return
+        }
+
+        // Participation : création ou mise à jour du nom du chef (ré-ouvrir un
+        // centre déjà ouvert corrige simplement l'identité du chef).
+        var sec models.SessionExamCenter
+        if err := database.DB.First(&sec, "session_id = ? AND exam_center_id = ?",
+                session.ID, req.ExamCenterID).Error; err != nil {
+                sec = models.SessionExamCenter{
+                        SessionID:      session.ID,
+                        ExamCenterID:   req.ExamCenterID,
+                        ChefCentreName: chefName,
+                        OpenedAt:       time.Now(),
+                        OpenedBy:       ctxUserID(r),
+                }
+                if err := database.DB.Create(&sec).Error; err != nil {
+                        middleware.JSONError(w, "erreur ouverture du centre", http.StatusInternalServerError)
+                        return
+                }
+                log.Printf("[SESSION] CENTRE OUVERT %s (%s) dans la session Examen Blanc globale %s par %s",
+                        center.Name, center.ID, session.ID, chefName)
+        } else {
+                sec.ChefCentreName = chefName
+                sec.OpenedBy = ctxUserID(r)
+                sec.UpdatedAt = time.Now()
+                if err := database.DB.Save(&sec).Error; err != nil {
+                        middleware.JSONError(w, "erreur mise à jour de l'ouverture", http.StatusInternalServerError)
+                        return
+                }
+                log.Printf("[SESSION] CENTRE %s (%s) : chef de centre mis à jour (%s) — session %s",
+                        center.Name, center.ID, chefName, session.ID)
+        }
+
+        // Le chef de centre est une propriété du CENTRE : son nom est inscrit
+        // sur tous les relevés de ce centre (exam_blancDirectorName) — même
+        // convention que le formulaire historique PUT chef-centre.
+        if err := database.DB.Model(&models.ExamCenter{}).
+                Where("id = ?", req.ExamCenterID).
+                Update("chef_centre_name", chefName).Error; err != nil {
+                middleware.JSONError(w, "erreur enregistrement du chef au niveau du centre", http.StatusInternalServerError)
+                return
+        }
+
+        // ENCLENCHEMENT des écoles du centre : exemptation automatique des
+        // classes non-CM2 de CHAQUE école rattachée (seul le CM2 passe
+        // l'examen blanc) — leurs élèves CM2 deviennent saisissables.
+        var schools []models.School
+        database.DB.Where("exam_center_id = ?", req.ExamCenterID).Order("name ASC").Find(&schools)
+        exempted := int64(0)
+        for _, sc := range schools {
+                exempted += exemptNonCm2Classes(session.ID, sc.ID)
+        }
+
+        jsonResponse(w, http.StatusOK, map[string]interface{}{
+                "session_exam_center": sec,
+                "exam_center": map[string]interface{}{
+                        "id":               center.ID,
+                        "name":             center.Name,
+                        "chef_centre_name": chefName,
+                },
+                "schools":          schools,
+                "exempted_classes": exempted,
+        })
+}
+
+// ListSessionCenters — GET /api/sessions/{id}/centers
+//
+// Centres d'examen OUVERTS dans une session (sessions Examen Blanc globales)
+// avec le chef de centre commun et leurs écoles. Utilisé par la saisie des
+// notes (affichage des centres ouverts + écoles enclenchées) et le module
+// Évaluations (suivi de la session globale).
+//
+// RBAC : hérité de getSessionForUser (admin/inspector = accès total,
+// director = son école ou centre ouvert dans la session, teacher = son école).
+func ListSessionCenters(w http.ResponseWriter, r *http.Request) {
+        id := chi.URLParam(r, "id")
+        session, err := getSessionForUser(r, id)
+        if err != nil {
+                middleware.JSONError(w, err.Error(), http.StatusForbidden)
+                return
+        }
+
+        var participations []models.SessionExamCenter
+        if err := database.DB.Where("session_id = ?", session.ID).
+                Order("opened_at ASC").Find(&participations).Error; err != nil {
+                middleware.JSONError(w, "erreur récupération des centres ouverts", http.StatusInternalServerError)
+                return
+        }
+
+        type OpenedCenter struct {
+                ID             string             `json:"id"`
+                ExamCenterID   string             `json:"exam_center_id"`
+                ExamCenterName string             `json:"exam_center_name"`
+                ChefCentreName string             `json:"chef_centre_name"`
+                OpenedAt       time.Time          `json:"opened_at"`
+                OpenedBy       string             `json:"opened_by"`
+                Schools        []map[string]string `json:"schools"`
+                SchoolCount    int                `json:"school_count"`
+        }
+        result := make([]OpenedCenter, 0, len(participations))
+        for _, p := range participations {
+                var center models.ExamCenter
+                _ = database.DB.First(&center, "id = ?", p.ExamCenterID).Error
+                var schools []models.School
+                database.DB.Where("exam_center_id = ?", p.ExamCenterID).
+                        Order("name ASC").Find(&schools)
+                schoolList := make([]map[string]string, 0, len(schools))
+                for _, sc := range schools {
+                        schoolList = append(schoolList, map[string]string{
+                                "id":   sc.ID,
+                                "name": sc.Name,
+                                "code": sc.Code,
+                        })
+                }
+                result = append(result, OpenedCenter{
+                        ID:             p.ID,
+                        ExamCenterID:   p.ExamCenterID,
+                        ExamCenterName: center.Name,
+                        ChefCentreName: p.ChefCentreName,
+                        OpenedAt:       p.OpenedAt,
+                        OpenedBy:       p.OpenedBy,
+                        Schools:        schoolList,
+                        SchoolCount:    len(schoolList),
+                })
+        }
+
+        jsonResponse(w, http.StatusOK, map[string]interface{}{
+                "centers": result,
+                "count":   len(result),
+        })
+}
+
 // BulkCreateSessionRequest — payload pour créer des sessions en masse
 // Scope : "all" (toutes les écoles) ou "school" (une école par code)
 // Pour "school", SchoolCode doit être fourni (lookup par code unique)
@@ -602,6 +930,15 @@ func BulkCreateSessions(w http.ResponseWriter, r *http.Request) {
         }
         if req.EvalType != "composition" && req.EvalType != "exam_blanc" && req.EvalType != "composition_passage" {
                 middleware.JSONError(w, "eval_type invalide (composition|exam_blanc|composition_passage)", http.StatusBadRequest)
+                return
+        }
+        // « chaque école ne doit pas avoir sa session en ce qui concerne les
+        // examens blancs. Une seule session concerne tous les centres donc
+        // toutes les écoles » : la création EN MASSE (1 session par école) est
+        // impossible pour l'Examen Blanc — passer par CreateSession (session
+        // GLOBALE unique, sans école).
+        if req.EvalType == "exam_blanc" {
+                middleware.JSONError(w, "l'Examen Blanc est une session GLOBALE unique (tous les centres, toutes les écoles) — créez-la via « Nouvelle session » sans périmètre d'école", http.StatusBadRequest)
                 return
         }
         if req.EvalNumber < 1 {
@@ -823,7 +1160,14 @@ func CreateExemption(w http.ResponseWriter, r *http.Request) {
                         middleware.JSONError(w, "classe introuvable", http.StatusBadRequest)
                         return
                 }
-                if cls.SchoolID != session.SchoolID {
+                // Session GLOBALE : la classe doit appartenir à une école d'un
+                // centre ouvert (directeur : SON centre uniquement).
+                if session.SchoolID == "" {
+                        if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), session.ID, cls.SchoolID) {
+                                middleware.JSONError(w, "la classe n'appartient pas à un centre d'examen ouvert pour cette session", http.StatusBadRequest)
+                                return
+                        }
+                } else if cls.SchoolID != session.SchoolID {
                         middleware.JSONError(w, "la classe doit appartenir à l'école de la session", http.StatusBadRequest)
                         return
                 }

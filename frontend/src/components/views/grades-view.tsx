@@ -202,15 +202,37 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
     enabled: hasSchoolSelected,
   });
 
+  // === Sessions EXAMEN BLANC GLOBALES (« chaque école ne doit pas avoir sa
+  // session en ce qui concerne les examens blancs. Une seule session concerne
+  // tous les centres donc toutes les écoles ») : chargées SANS école et
+  // fusionnées dans la liste — la session globale est sélectionnable même
+  // avant le choix d'une école (le filtre Centres d'examens prend le relais).
+  const { data: globalSessionsData } = useQuery({
+    queryKey: ["sessions", "grades-view", "global"],
+    queryFn: () => sessionsApi.list({ global: true }),
+    enabled: !isTeacher, // la saisie de l'examen blanc est faite par le chef de centre / directeur
+  });
+
   // Cascade stricte : PAS d'auto-sélection de session.
   // L'utilisateur doit explicitement choisir une session dans le select.
-  const sessions = sessionsData?.sessions ?? [];
+  const sessions = useMemo(() => {
+    const schoolSessions = sessionsData?.sessions ?? [];
+    const globals = (globalSessionsData?.sessions ?? []).filter(
+      (g) => !schoolSessions.some((s) => s.id === g.id),
+    );
+    const all = [...globals, ...schoolSessions];
+    return all.sort((a, b) =>
+      a.year === b.year ? b.month - a.month : b.year - a.year,
+    );
+  }, [sessionsData, globalSessionsData]);
   const selectedSessionId = explicitSessionId;
 
   // Charger les détails de la session sélectionnée
-  const selectedSession = sessionsData?.sessions?.find(
-    (s) => s.id === selectedSessionId,
-  );
+  const selectedSession = sessions.find((s) => s.id === selectedSessionId);
+
+  // Session GLOBALE : school_id vide — une seule session pour tous les
+  // centres, le chef de centre OUVERT son centre dans la saisie des notes.
+  const isGlobalSession = !!selectedSession && selectedSession.school_id === "";
 
   // Charger les exemptions de la session (pour skip les élèves exemptés)
   const { data: exemptionsData } = useQuery({
@@ -426,7 +448,10 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
   // Le formulaire est réservé à ceux qui saisissent les notes (RBAC backend
   // de PUT /chef-centre : admin + director/teacher de l'école) — l'inspecteur
   // consulte sans blocage ni formulaire.
-  const canManageChef = isAdmin || user?.role === "director" || isTeacher;
+  // Session GLOBALE : l'enseignant est hors jeu (saisie de l'examen blanc
+  // faite par le chef de centre / le directeur — RBAC backend).
+  const canManageChef =
+    isAdmin || user?.role === "director" || (isTeacher && !isGlobalSession);
 
   // Centres d'examen pour le choix « son centre » : le directeur/l'enseignant
   // reçoit TOUS les centres de SON IEP (ListExamCenters), l'admin tous les
@@ -435,8 +460,21 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
   const { data: chefCentersData } = useQuery({
     queryKey: ["exam-centers", "grades-view", activeSchoolId ?? user?.school_id ?? ""],
     queryFn: () => examCentersApi.list(),
-    enabled: isExamBlanc && hasSchoolSelected,
+    enabled: isExamBlanc && (hasSchoolSelected || isGlobalSession),
   });
+
+  // Centres d'examen OUVERTS dans la session globale (participation + chef
+  // commun + écoles enclenchées — GET /api/sessions/{id}/centers).
+  const { data: openedCentersData } = useQuery({
+    queryKey: ["sessions", "centers", selectedSessionId],
+    queryFn: () => sessionsApi.listCenters(selectedSessionId!),
+    enabled: !!selectedSessionId && isExamBlanc && isGlobalSession,
+  });
+  const openedCenters = openedCentersData?.centers ?? [];
+  const isCenterOpened = useCallback(
+    (centerId: string) => openedCenters.some((c) => c.exam_center_id === centerId),
+    [openedCenters],
+  );
   const examCenters = chefCentersData?.exam_centers ?? [];
   const schoolCenterId = useMemo(() => {
     const school = schools.find(
@@ -481,7 +519,30 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
   // Chef EFFECTIF : nom saisi sur la session (prioritaire), sinon chef du
   // centre — « son nom est inscrit sur tous les relevés de ce centre ».
   const effectiveChefName = chefCentreName || centreChefName;
-  const chefMissing = isExamBlanc && effectiveChefName === "";
+  // Identité du chef manquante :
+  //   - session rattachée à une école : nom de session OU chef du centre vide ;
+  //   - session GLOBALE : AUCUN centre ouvert dans la session (« l'ouverture
+  //     d'un centre enclenche toutes les écoles d'un centre avec un chef de
+  //     centre commun ») — dès qu'UN centre est ouvert, la saisie se débloque
+  //     (le chef choisit son centre dans le filtre Centres d'examens).
+  const chefMissing = isExamBlanc
+    ? isGlobalSession
+      ? openedCenters.length === 0
+      : effectiveChefName === ""
+    : false;
+  // Session globale : ré-ouvrir le filtre sur le centre du chef quand il est
+  // déjà ouvert (l'admin/l'inspection choisit librement).
+  useEffect(() => {
+    if (!isGlobalSession || !isExamBlanc || openedCenters.length === 0) return;
+    if (centreFilter !== "" && isCenterOpened(centreFilter)) return;
+    if (centreFilter === "") {
+      const own = openedCenters.find(
+        (c) => c.exam_center_id === schoolCenterId,
+      );
+      setCentreFilter((own ?? openedCenters[0]).exam_center_id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isGlobalSession, isExamBlanc, openedCenters.length, centreFilter, schoolCenterId]);
 
   useEffect(() => {
     if (
@@ -531,12 +592,41 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
       toast.error("Le nom & prénoms du chef de centre sont obligatoires");
       return;
     }
+    if (isGlobalSession && !chefCentreInput) {
+      toast.error("Choisissez votre centre d'examen", {
+        description:
+          "L'ouverture d'un centre enclenche toutes les écoles du centre pour la saisie des notes.",
+      });
+      return;
+    }
     setSavingChef(true);
     try {
-      await sessionsApi.updateChefCentre(selectedSessionId, {
-        chef_centre_name: name,
-        exam_center_id: chefCentreInput || undefined,
-      });
+      if (isGlobalSession) {
+        // Session GLOBALE : « l'ouverture d'un centre enclenche toutes les
+        // écoles d'un centre avec un chef de centre commun à toutes les
+        // écoles de ce centre » (POST /api/sessions/{id}/open-center).
+        await sessionsApi.openCenter(selectedSessionId, {
+          exam_center_id: chefCentreInput,
+          chef_centre_name: name,
+        });
+        await queryClient.invalidateQueries({
+          queryKey: ["sessions", "centers", selectedSessionId],
+        });
+        toast.success("Centre d'examen ouvert", {
+          description:
+            "Toutes les écoles du centre s'affichent pour la saisie des notes (CM2) — votre nom s'inscrit dans la case « Le Directeur » de leurs synthèses et relevés.",
+        });
+      } else {
+        // Session rattachée à une école (historique) : formulaire chef simple.
+        await sessionsApi.updateChefCentre(selectedSessionId, {
+          chef_centre_name: name,
+          exam_center_id: chefCentreInput || undefined,
+        });
+        toast.success("Chef de centre enregistré", {
+          description:
+            "Son nom apparaîtra automatiquement dans la case « Le Directeur » des synthèses et relevés de notes de cet examen blanc.",
+        });
+      }
       await queryClient.invalidateQueries({
         queryKey: ["sessions", "grades-view"],
       });
@@ -544,15 +634,14 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
       // « Centres d'examens » — les écoles du centre s'affichent aussitôt
       // pour la saisie des notes (mode centre).
       setCentreFilter(chefCentreInput);
-      toast.success("Chef de centre enregistré", {
-        description:
-          "Son nom apparaîtra automatiquement dans la case « Le Directeur » des synthèses et relevés de notes de cet examen blanc.",
-      });
       setChefDialogOpen(false);
     } catch (e) {
-      toast.error("Échec de l'enregistrement", {
-        description: e instanceof Error ? e.message : "Réessayez…",
-      });
+      toast.error(
+        isGlobalSession ? "Échec de l'ouverture du centre" : "Échec de l'enregistrement",
+        {
+          description: e instanceof Error ? e.message : "Réessayez…",
+        },
+      );
     } finally {
       setSavingChef(false);
     }
@@ -756,7 +845,10 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
   };
 
   // === États de la cascade stricte ===
-  const waitingForSchool = needsSchoolSelect && !hasSchoolSelected;
+  // La session Examen Blanc GLOBALE est sélectionnable SANS école : dès
+  // qu'une session est choisie, la grille ne bloque plus sur le choix école.
+  const waitingForSchool =
+    needsSchoolSelect && !hasSchoolSelected && !selectedSessionId;
   const waitingForSession = hasSchoolSelected && !selectedSessionId;
 
   if (sessionsLoading && hasSchoolSelected) {
@@ -953,16 +1045,16 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
               <Select
                 value={selectedSessionId ?? ""}
                 onValueChange={handleSessionChange}
-                disabled={!hasSchoolSelected || sessions.length === 0}
+                disabled={sessions.length === 0}
               >
                 <SelectTrigger className="w-full overflow-hidden">
                   <SelectValue
                     placeholder={
-                      !hasSchoolSelected
-                        ? "Choisir une école d'abord"
-                        : sessions.length === 0
-                          ? "Aucune session"
-                          : "Choisir une session…"
+                      sessions.length === 0
+                        ? !hasSchoolSelected
+                          ? "Choisir une école (ou session Examen Blanc globale)"
+                          : "Aucune session"
+                        : "Choisir une session…"
                     }
                   />
                 </SelectTrigger>
@@ -971,7 +1063,7 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
                     const c = SESSION_STATUS_CONFIG[s.status as keyof typeof SESSION_STATUS_CONFIG];
                     return (
                       <SelectItem key={s.id} value={s.id}>
-                        {monthLabel(s.month)} {s.year} — {s.school_name ?? "École"} — {evalTypeLabel(s.eval_type)} N°{s.eval_number} ({c.label})
+                        {monthLabel(s.month)} {s.year} — {s.school_name || "École"} — {evalTypeLabel(s.eval_type)} N°{s.eval_number} ({c.label})
                       </SelectItem>
                     );
                   })}
@@ -1055,18 +1147,18 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
           <CardContent className="py-6 text-center">
             <UserCog className="w-8 h-8 mx-auto mb-3 text-amber-600" />
             <p className="text-sm font-medium text-foreground">
-              Examen Blanc — identifiez le chef de centre avant la saisie des notes
+              {isGlobalSession
+                ? "Examen Blanc (session globale) — ouvrez votre centre d'examen avant la saisie des notes"
+                : "Examen Blanc — identifiez le chef de centre avant la saisie des notes"}
             </p>
             <p className="text-xs text-muted-foreground mt-1 max-w-lg mx-auto">
-              Le chef de centre écrit son nom &amp; prénoms et choisit son centre
-              d&apos;examen — toutes les écoles du centre s&apos;affichent alors
-              pour la saisie des notes (CM2), son nom s&apos;inscrit dans la case
-              «&nbsp;Le Directeur&nbsp;» des synthèses et relevés de notes (module
-              Résultats), et les notes saisies alimentent les fichiers CM2.
+              {isGlobalSession
+                ? "La session Examen Blanc est GLOBALE (une seule pour tous les centres donc toutes les écoles) : le chef de centre choisit son centre, écrit son nom et ouvre le centre — toutes les écoles du centre s'affichent alors pour la saisie des notes (CM2), son nom s'inscrit dans la case « Le Directeur » de leurs synthèses et relevés (module Résultats), et les notes saisies alimentent les fichiers CM2."
+                : "Le chef de centre écrit son nom & prénoms et choisit son centre d'examen — toutes les écoles du centre s'affichent alors pour la saisie des notes (CM2), son nom s'inscrit dans la case « Le Directeur » des synthèses et relevés de notes (module Résultats), et les notes saisies alimentent les fichiers CM2."}
             </p>
             <Button size="sm" className="mt-4" onClick={openChefDialog}>
               <UserCog className="w-4 h-4 mr-1.5" />
-              Renseigner le chef de centre
+              {isGlobalSession ? "Ouvrir mon centre d'examen" : "Renseigner le chef de centre"}
             </Button>
           </CardContent>
         </Card>
@@ -1076,17 +1168,28 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
           <CardContent className="py-3 flex flex-wrap items-center gap-2.5">
             <UserCog className="w-4 h-4 shrink-0 text-emerald-600" />
             <p className="text-sm text-emerald-800 flex-1 min-w-[240px]">
-              <span className="font-medium">Examen Blanc — Chef de centre : {effectiveChefName}</span>
+              {isGlobalSession && !effectiveChefName ? (
+                <span className="font-medium">
+                  Examen Blanc (session globale) — {openedCenters.length} centre(s) ouvert(s) :{" "}
+                  {openedCenters
+                    .map((c) => `${c.exam_center_name} (${c.chef_centre_name})`)
+                    .join(", ")}
+                </span>
+              ) : (
+                <span className="font-medium">Examen Blanc — Chef de centre : {effectiveChefName}</span>
+              )}
               {chefCentreLabel && (
                 <span className="text-emerald-700"> · Centre d&apos;examen : {chefCentreLabel}</span>
               )}
               <span className="block text-xs text-emerald-700 mt-0.5">
-                Nom inscrit automatiquement dans la case « Le Directeur » des synthèses et relevés de cette session.
+                {isGlobalSession
+                  ? "Une seule session pour tous les centres — les notes saisies par centre alimentent les relevés, synthèses et fichiers CM2 des écoles du centre."
+                  : "Nom inscrit automatiquement dans la case « Le Directeur » des synthèses et relevés de cette session."}
               </span>
             </p>
             {canManageChef && sessionStatus !== "validated" && (
               <Button variant="outline" size="sm" onClick={openChefDialog}>
-                Modifier
+                {isGlobalSession ? "Centres / ouverture" : "Modifier"}
               </Button>
             )}
           </CardContent>
@@ -1388,8 +1491,9 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
                 </>
               )}
               {" "}
-              Le nom enregistré s&apos;inscrira automatiquement dans la case «&nbsp;Le Directeur&nbsp;»
-              des synthèses et relevés de notes.
+              {isGlobalSession
+                ? "Session GLOBALE (tous les centres) : choisir votre centre et ouvrir — toutes les écoles du centre s'affichent pour la saisie des notes, votre nom s'inscrit dans la case « Le Directeur » de leurs documents."
+                : "Le nom enregistré s'inscrira automatiquement dans la case « Le Directeur » des synthèses et relevés de notes."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-1">
@@ -1446,8 +1550,13 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
                   rattachées au centre choisi, chargée dès la sélection. */}
               {chefCentreInput && (
                 <div className="rounded-md border bg-muted/40 p-2.5 space-y-1.5">
-                  <p className="text-xs font-medium">
-                    Écoles du centre ({centreSchools.length})
+                  <p className="text-xs font-medium flex items-center justify-between gap-2">
+                    <span>Écoles du centre ({centreSchools.length})</span>
+                    {isGlobalSession && isCenterOpened(chefCentreInput) && (
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                        Centre ouvert — {isCenterOpened(chefCentreInput) && openedCenters.find((c) => c.exam_center_id === chefCentreInput)?.chef_centre_name}
+                      </span>
+                    )}
                   </p>
                   {centreSchools.length === 0 ? (
                     <p className="text-[11px] text-muted-foreground">
@@ -1488,14 +1597,18 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
             <Button
               size="sm"
               onClick={() => void saveChefCentre()}
-              disabled={savingChef || !chefNameInput.trim()}
+              disabled={
+                savingChef ||
+                !chefNameInput.trim() ||
+                (isGlobalSession && !chefCentreInput)
+              }
             >
               {savingChef ? (
                 <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
               ) : (
                 <Check className="w-4 h-4 mr-1.5" />
               )}
-              Enregistrer
+              {isGlobalSession ? "Ouvrir le centre" : "Enregistrer"}
             </Button>
           </DialogFooter>
         </DialogContent>

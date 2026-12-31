@@ -23,9 +23,12 @@ interface Progress {
 
 // Lit session_id + token depuis l'URL (ou localStorage en fallback).
 // Appelé à la demande (useEffect + callbacks) — pas de state, pas de re-render.
-function getParams(): { sid: string; tok: string } {
+function getParams(): { sid: string; schoolId: string; tok: string } {
   const params = new URLSearchParams(window.location.search);
   const sid = params.get("session_id") || "";
+  // Session EXAMEN BLANC GLOBALE : l'école des documents est passée en
+  // paramètre (school_id) — la session ne porte aucune école.
+  const schoolId = params.get("school_id") || "";
   let tok = "";
   const urlToken = params.get("t");
   if (urlToken) {
@@ -36,7 +39,7 @@ function getParams(): { sid: string; tok: string } {
       if (raw) tok = JSON.parse(raw)?.state?.token ?? "";
     } catch {}
   }
-  return { sid, tok };
+  return { sid, schoolId, tok };
 }
 
 // Attend que le #releve-doc soit présent dans l'iframe (content loaded + rendered).
@@ -71,7 +74,7 @@ export default function ReleveBatchPage() {
 
   // 1. Fetch de la liste des classes au montage
   useEffect(() => {
-    const { sid, tok } = getParams();
+    const { sid, schoolId, tok } = getParams();
 
     if (!sid) {
       // setState async (microtask) pour éviter react-hooks/set-state-in-effect
@@ -84,7 +87,9 @@ export default function ReleveBatchPage() {
 
     const apiBase = process.env.NEXT_PUBLIC_API_URL || "";
     const separator = apiBase ? "" : "?XTransformPort=8080";
-    const url = `${apiBase}/api/reports/releve-classes?session_id=${encodeURIComponent(sid)}${apiBase ? "" : separator}`;
+    const url = `${apiBase}/api/reports/releve-classes?session_id=${encodeURIComponent(sid)}${
+      schoolId ? `&school_id=${encodeURIComponent(schoolId)}` : ""
+    }${apiBase ? "" : separator}`;
 
     fetch(url, {
       headers: tok ? { Authorization: `Bearer ${tok}` } : {},

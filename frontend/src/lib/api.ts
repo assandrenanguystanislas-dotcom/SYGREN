@@ -77,6 +77,9 @@ import type {
   ExamCenter,
   ExamCenterSchoolsResponse,
   ExamCenterWithStats,
+  // Examens blancs GLOBAUX — ouverture d'un centre d'examen
+  SessionExamCenter,
+  SessionExamCenterWithDetails,
   // Secteurs d'écoles & Conseillers (v5 session 26)
   Sector,
   SectorWithStats,
@@ -1024,20 +1027,30 @@ export const sessionsApi = {
     // "all" = tous statuts (miroir exact du contrôle d'unicité backend) —
     // utilisé par le formulaire de création pour l'avertissement anti-doublon.
     view?: "active" | "validated" | "archived" | "all";
+    // global=1 : UNIQUEMENT la/les sessions EXAMEN BLANC GLOBALES (« une
+    // seule session concerne tous les centres donc toutes les écoles ») —
+    // sélectionnables dans la saisie des notes sans choisir d'école.
+    global?: boolean;
   }) => {
     const qs = new URLSearchParams();
     if (params?.year) qs.set("year", String(params.year));
     if (params?.month) qs.set("month", String(params.month));
     if (params?.school_id) qs.set("school_id", params.school_id);
     if (params?.view) qs.set("view", params.view);
+    if (params?.global) qs.set("global", "1");
     const q = qs.toString();
     return apiFetch<{ sessions: SessionWithDetails[]; count: number }>(
       q ? `/api/sessions?${q}` : "/api/sessions",
     );
   },
-  /** Crée une session pour une école précise (Approche A — 1 session par école). */
+  /**
+   * Crée une session. Approche A — 1 session par école (school_id requis)
+   * SAUF pour l'EXAMEN BLANC : la session est GLOBALE (school_id omis —
+   * « une seule session concerne tous les centres donc toutes les écoles » ;
+   * school_id fourni ignoré par le backend).
+   */
   create: (data: {
-    school_id: string;
+    school_id?: string;
     month: number;
     year: number;
     status?: SessionStatus;
@@ -1051,6 +1064,35 @@ export const sessionsApi = {
       method: "POST",
       body: JSON.stringify(data),
     }),
+  /**
+   * Examens blancs GLOBAUX — OUVERTURE d'un centre d'examen dans la session
+   * (« l'ouverture d'un centre enclenche toutes les écoles d'un centre avec
+   * un chef de centre commun à toutes les écoles de ce centre ») : le chef
+   * choisit son centre et écrit son nom ; les écoles du centre deviennent
+   * saisissables (CM2) et son nom signe « Le Directeur » de leurs documents.
+   * RBAC : admin ; directeur d'une école du centre ouvert.
+   */
+  openCenter: (
+    id: string,
+    data: { exam_center_id: string; chef_centre_name: string },
+  ) =>
+    apiFetch<{
+      session_exam_center: SessionExamCenter;
+      exam_center: { id: string; name: string; chef_centre_name: string };
+      schools: { id: string; name: string; code?: string }[];
+      exempted_classes: number;
+    }>(`/api/sessions/${id}/open-center`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  /**
+   * Centres d'examen OUVERTS dans une session (examens blancs globaux) avec
+   * le chef de centre commun et leurs écoles enclenchées.
+   */
+  listCenters: (id: string) =>
+    apiFetch<{ centers: SessionExamCenterWithDetails[]; count: number }>(
+      `/api/sessions/${id}/centers`,
+    ),
   /**
    * Crée 1 session par école dans le périmètre choisi.
    * - scope="all" : toutes les écoles (admin uniquement)
@@ -1384,7 +1426,12 @@ export const reportsApi = {
    * un relevé/bulletin par classe). Endpoint utilisé par /releve/batch
    * et /bulletins.
    */
-  listReleveClasses: (sessionId: string) =>
+  /**
+   * @param schoolId École visée — REQUIS pour les sessions EXAMEN BLANC
+   * GLOBALES (une seule session pour tous les centres : l'école des documents
+   * est celle du filtre École, pas celle de la session).
+   */
+  listReleveClasses: (sessionId: string, schoolId?: string) =>
     apiFetch<{
       classes: Array<{
         id: string;
@@ -1396,7 +1443,11 @@ export const reportsApi = {
         exempted: boolean;
       }>;
       count: number;
-    }>(`/api/reports/releve-classes?session_id=${sessionId}`),
+    }>(
+      `/api/reports/releve-classes?session_id=${sessionId}${
+        schoolId ? `&school_id=${encodeURIComponent(schoolId)}` : ""
+      }`,
+    ),
 
   /**
    * Récupère les données JSON pour le document de synthèse.
@@ -1407,7 +1458,16 @@ export const reportsApi = {
    *   - "cm2"              → CM2 seulement (document dédié fin de cycle)
    *   - "all"              → toutes les 6 classes (rétrocompatibilité)
    */
-  getSyntheseData: (sessionId: string, levelGroup: "primary" | "cm2" | "all" = "primary") =>
+  /**
+   * @param schoolId École visée — REQUIS pour les sessions EXAMEN BLANC
+   * GLOBALES (une seule session pour tous les centres : la synthèse est
+   * générée pour l'école du filtre École, pas pour la session).
+   */
+  getSyntheseData: (
+    sessionId: string,
+    levelGroup: "primary" | "cm2" | "all" = "primary",
+    schoolId?: string,
+  ) =>
     apiFetch<{
       iep_name: string;
       iep_region: string;
@@ -1440,7 +1500,11 @@ export const reportsApi = {
       inspector_email: string;
       inspector_phone: string;
       iep_bp: string;
-    }>(`/api/reports/synthese-data?session_id=${sessionId}&level_group=${levelGroup}`),
+    }>(
+      `/api/reports/synthese-data?session_id=${sessionId}&level_group=${levelGroup}${
+        schoolId ? `&school_id=${encodeURIComponent(schoolId)}` : ""
+      }`,
+    ),
 
   /**
    * Récupère les données JSON pour le document de Relevé de Notes (1 classe).

@@ -263,7 +263,11 @@ function ResultsRankingView() {
   // rôles sans accès obtiennent l'en-tête simplifié.
   const fetchHeaderInfo = async (): Promise<ClassementHeaderInfo | null> => {
     try {
-      const d = await reportsApi.getSyntheseData(autoSessionId!, "all");
+      const d = await reportsApi.getSyntheseData(
+        autoSessionId!,
+        "all",
+        hasSchoolSelected ? schoolFilter : undefined,
+      );
       return {
         iep_region: d.iep_region,
         iep_name: d.iep_name,
@@ -326,6 +330,7 @@ function ResultsRankingView() {
       <SyntheseDocument
         sessionId={autoSessionId}
         levelGroup={syntheseLevelGroup}
+        schoolId={hasSchoolSelected ? schoolFilter : undefined}
         onClose={() => setShowSynthese(false)}
       />
     );
@@ -369,7 +374,9 @@ function ResultsRankingView() {
                       const raw = localStorage.getItem("sygren-auth");
                       if (raw) token = JSON.parse(raw)?.state?.token ?? "";
                     } catch {}
-                    const url = `${window.location.origin}/synthese/batch?session_id=${autoSessionId}&t=${encodeURIComponent(token)}`;
+                    const url = `${window.location.origin}/synthese/batch?session_id=${autoSessionId}${
+                      hasSchoolSelected ? `&school_id=${encodeURIComponent(schoolFilter)}` : ""
+                    }&t=${encodeURIComponent(token)}`;
                     window.open(url, "_blank");
                   }}
                 >
@@ -393,7 +400,9 @@ function ResultsRankingView() {
                       const raw = localStorage.getItem("sygren-auth");
                       if (raw) token = JSON.parse(raw)?.state?.token ?? "";
                     } catch {}
-                    const url = `${window.location.origin}/releve/batch?session_id=${autoSessionId}&t=${encodeURIComponent(token)}`;
+                    const url = `${window.location.origin}/releve/batch?session_id=${autoSessionId}${
+                      hasSchoolSelected ? `&school_id=${encodeURIComponent(schoolFilter)}` : ""
+                    }&t=${encodeURIComponent(token)}`;
                     window.open(url, "_blank");
                   }}
                 >

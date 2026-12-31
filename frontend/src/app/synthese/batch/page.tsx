@@ -31,9 +31,12 @@ interface Progress {
 // === Helpers ===
 
 // Lit session_id + token depuis l'URL (ou localStorage en fallback).
-function getParams(): { sid: string; tok: string } {
+function getParams(): { sid: string; schoolId: string; tok: string } {
   const params = new URLSearchParams(window.location.search);
   const sid = params.get("session_id") || "";
+  // Session EXAMEN BLANC GLOBALE : l'école visée (school_id) est threadée
+  // vers la page de rendu — la session ne porte aucune école.
+  const schoolId = params.get("school_id") || "";
   let tok = "";
   const urlToken = params.get("t");
   if (urlToken) {
@@ -44,7 +47,7 @@ function getParams(): { sid: string; tok: string } {
       if (raw) tok = JSON.parse(raw)?.state?.token ?? "";
     } catch {}
   }
-  return { sid, tok };
+  return { sid, schoolId, tok };
 }
 
 // Attend que le #synthese-doc soit présent dans l'iframe (content loaded + rendered).
@@ -116,7 +119,7 @@ export default function SyntheseBatchPage() {
 
   // 3. Impression séquentielle des Synthèses sélectionnées
   const printSelected = useCallback(async () => {
-    const { sid, tok } = getParams();
+    const { sid, schoolId, tok } = getParams();
     if (!sid || selected.size === 0) return;
     // Task 24 — double barrière : garde impérative côté client
     if (!canPrintDocument(role, false)) return;
@@ -137,7 +140,7 @@ export default function SyntheseBatchPage() {
       iframe.style.top = "0";
       iframe.style.width = "1123px"; // A4 paysage @96dpi
       iframe.style.height = "794px";
-      iframe.src = `${window.location.origin}/synthese?session_id=${encodeURIComponent(sid)}&level_group=${doc.id}&t=${encodeURIComponent(tok)}`;
+      iframe.src = `${window.location.origin}/synthese?session_id=${encodeURIComponent(sid)}${schoolId ? `&school_id=${encodeURIComponent(schoolId)}` : ""}&level_group=${doc.id}&t=${encodeURIComponent(tok)}`;
       document.body.appendChild(iframe);
 
       // Attendre le chargement du contenu (#synthese-doc présent)
@@ -200,7 +203,7 @@ export default function SyntheseBatchPage() {
       </div>
     );
   }
-  const { sid, tok } = getParams();
+  const { sid, schoolId, tok } = getParams();
   if (error) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-100">
@@ -349,7 +352,7 @@ export default function SyntheseBatchPage() {
                   <td className="p-2 text-gray-600">{d.description}</td>
                   <td className="p-2 text-center">
                     <a
-                      href={`${window.location.origin}/synthese?session_id=${encodeURIComponent(sid)}&level_group=${d.id}&t=${encodeURIComponent(tok)}`}
+                      href={`${window.location.origin}/synthese?session_id=${encodeURIComponent(sid)}${schoolId ? `&school_id=${encodeURIComponent(schoolId)}` : ""}&level_group=${d.id}&t=${encodeURIComponent(tok)}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-800 text-xs"

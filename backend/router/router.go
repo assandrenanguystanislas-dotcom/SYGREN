@@ -326,6 +326,13 @@ func New(cfg *config.Config) http.Handler {
                         // alimente la case « Le Directeur » des synthèses et
                         // relevés de notes (module Résultats).
                         r.Put("/api/sessions/{id}/chef-centre", handlers.UpdateChefCentre)
+                        // Examens blancs GLOBAUX (« une seule session concerne
+                        // tous les centres donc toutes les écoles ») : OUVERTURE
+                        // d'un centre d'examen par son chef (choix du centre +
+                        // nom du chef commun à toutes les écoles du centre) et
+                        // liste des centres ouverts dans la session.
+                        r.Post("/api/sessions/{id}/open-center", handlers.OpenExamCenter)
+                        r.Get("/api/sessions/{id}/centers", handlers.ListSessionCenters)
                 })
 
                 // === Barèmes de notation ===

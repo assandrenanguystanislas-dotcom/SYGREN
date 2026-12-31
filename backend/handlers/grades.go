@@ -82,11 +82,48 @@ func ListGrades(w http.ResponseWriter, r *http.Request) {
 //
 // Avec l'Approche A, la session est rattachée directement à une école via
 // session.SchoolID. Plus besoin de lookup classe intermédiaire.
+//
+// SESSIONS EXAMEN BLANC GLOBALES (session.SchoolID = "" — « une seule session
+// concerne tous les centres donc toutes les écoles ») : l'accès passe par
+// l'OUVERTURE des centres (session_exam_centers) :
+//   - admin/inspector : accès total ;
+//   - director : son école doit appartenir à un centre OUVERT dans la session
+//     (le chef de centre travaille dans son centre) ;
+//   - enseignant/conseiller/parent : refusés (la saisie de l'examen blanc
+//     est faite par le chef de centre / le directeur).
 func getSessionForUser(r *http.Request, sessionID string) (*models.EvaluationSession, error) {
         role := ctxRole(r)
         var session models.EvaluationSession
         if err := database.DB.First(&session, "id = ?", sessionID).Error; err != nil {
                 return nil, fmt.Errorf("session introuvable")
+        }
+
+        // === Session EXAMEN BLANC GLOBALE (aucune école rattachée) ===
+        if session.SchoolID == "" {
+                if session.EvalType != "exam_blanc" {
+                        return nil, fmt.Errorf("accès refusé")
+                }
+                switch role {
+                case "admin", "inspector":
+                        return &session, nil
+                case "director":
+                        // « l'ouverture d'un centre enclenche toutes les écoles
+                        // d'un centre » : le directeur d'une école rattachée à un
+                        // centre OUVERT dans la session accède à la session
+                        // (saisie des notes de toutes les écoles de son centre).
+                        if ctxSchoolID(r) != "" {
+                                if _, ok := schoolOpenedCenterForSession(session.ID, ctxSchoolID(r)); ok {
+                                        return &session, nil
+                                }
+                        }
+                        return nil, fmt.Errorf("accès refusé : votre centre d'examen n'est pas ouvert pour cette session")
+                case models.RoleConseiller:
+                        return nil, fmt.Errorf("accès refusé : la session Examen Blanc globale n'est pas rattachée à un secteur")
+                case "teacher":
+                        return nil, fmt.Errorf("accès refusé : la saisie de l'examen blanc est faite par le chef de centre / le directeur")
+                default:
+                        return nil, fmt.Errorf("accès refusé")
+                }
         }
 
         // Récupérer l'école de la session
@@ -196,8 +233,15 @@ func UpsertGrade(w http.ResponseWriter, r *http.Request) {
                 middleware.JSONError(w, "classe de l'élève introuvable", http.StatusBadRequest)
                 return
         }
-        // Vérifier que l'élève appartient bien à l'école de la session
-        if cls.SchoolID != session.SchoolID {
+        // Vérifier que l'élève appartient bien à l'école de la session — ou,
+        // pour une session EXAMEN BLANC GLOBALE, à une école d'un centre OUVERT
+        // dans la session (le directeur est en outre limité à SON centre).
+        if session.SchoolID == "" {
+                if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), session.ID, cls.SchoolID) {
+                        middleware.JSONError(w, "l'école de l'élève n'est pas dans un centre d'examen ouvert pour cette session", http.StatusBadRequest)
+                        return
+                }
+        } else if cls.SchoolID != session.SchoolID {
                 middleware.JSONError(w, "l'élève n'appartient pas à l'école de la session", http.StatusBadRequest)
                 return
         }
@@ -337,7 +381,14 @@ func BulkUpsertGrades(w http.ResponseWriter, r *http.Request) {
                         middleware.JSONError(w, fmt.Sprintf("classe introuvable pour l'élève: %s", g.StudentID), http.StatusBadRequest)
                         return
                 }
-                if c.SchoolID != session.SchoolID {
+                // École de l'élève : école de la session — ou, pour une session EXAMEN
+                // BLANC GLOBALE, école d'un centre OUVERT (directeur : SON centre).
+                if session.SchoolID == "" {
+                        if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), session.ID, c.SchoolID) {
+                                middleware.JSONError(w, fmt.Sprintf("l'école de l'élève %s n'est pas dans un centre d'examen ouvert pour cette session", g.StudentID), http.StatusBadRequest)
+                                return
+                        }
+                } else if c.SchoolID != session.SchoolID {
                         middleware.JSONError(w, fmt.Sprintf("l'élève %s n'appartient pas à l'école de la session", g.StudentID), http.StatusBadRequest)
                         return
                 }
@@ -470,6 +521,17 @@ func DeleteGrade(w http.ResponseWriter, r *http.Request) {
                 middleware.JSONError(w, err.Error(), http.StatusForbidden)
                 return
         }
+        // Session GLOBALE : la note doit appartenir à un élève d'une école d'un
+        // centre ouvert (directeur : SON centre uniquement).
+        if gsession, gerr := getSessionForUser(r, grade.SessionID); gerr == nil && gsession.SchoolID == "" {
+                var st models.Student
+                if err := database.DB.First(&st, "id = ?", grade.StudentID).Error; err == nil {
+                        if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), gsession.ID, schoolOfStudent(st)) {
+                                middleware.JSONError(w, "note hors des centres d'examen ouverts pour cette session", http.StatusForbidden)
+                                return
+                        }
+                }
+        }
         // Vérifier le statut de la session (open ou closed — verrou à la
         // validation uniquement)
         session, _ := getSessionForUser(r, grade.SessionID)
@@ -532,7 +594,14 @@ func BulkDeleteGrades(w http.ResponseWriter, r *http.Request) {
                         middleware.JSONError(w, "classe introuvable", http.StatusBadRequest)
                         return
                 }
-                if cls.SchoolID != session.SchoolID {
+                // Session GLOBALE : la classe doit appartenir à une école d'un
+                // centre ouvert (directeur : SON centre uniquement).
+                if session.SchoolID == "" {
+                        if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), session.ID, cls.SchoolID) {
+                                middleware.JSONError(w, "la classe n'appartient pas à un centre d'examen ouvert pour cette session", http.StatusBadRequest)
+                                return
+                        }
+                } else if cls.SchoolID != session.SchoolID {
                         middleware.JSONError(w, "la classe n'appartient pas à l'école de la session", http.StatusBadRequest)
                         return
                 }
@@ -547,11 +616,40 @@ func BulkDeleteGrades(w http.ResponseWriter, r *http.Request) {
                         return
                 }
                 var cls models.Class
-                if err := database.DB.First(&cls, "id = ?", st.ClassID).Error; err != nil || cls.SchoolID != session.SchoolID {
+                if err := database.DB.First(&cls, "id = ?", st.ClassID).Error; err != nil {
+                        middleware.JSONError(w, "l'élève n'appartient pas à l'école de la session", http.StatusBadRequest)
+                        return
+                }
+                // Session GLOBALE : l'élève doit appartenir à une école d'un
+                // centre ouvert (directeur : SON centre uniquement).
+                if session.SchoolID == "" {
+                        if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), session.ID, cls.SchoolID) {
+                                middleware.JSONError(w, "l'élève n'appartient pas à un centre d'examen ouvert pour cette session", http.StatusBadRequest)
+                                return
+                        }
+                } else if cls.SchoolID != session.SchoolID {
                         middleware.JSONError(w, "l'élève n'appartient pas à l'école de la session", http.StatusBadRequest)
                         return
                 }
                 query = query.Where("student_id = ?", studentID)
+        }
+
+        // Session GLOBALE + directeur (« Tout effacer » sans filtre) : limiter
+        // la suppression aux écoles de SON centre ouvert — un chef de centre
+        // ne peut jamais effacer la saisie des AUTRES centres.
+        if session.SchoolID == "" && ctxRole(r) == "director" {
+                centerSchoolIDs := []string{}
+                if own := schoolExamCenterID(ctxSchoolID(r)); own != "" {
+                        database.DB.Model(&models.School{}).Where("exam_center_id = ?", own).
+                                Pluck("id", &centerSchoolIDs)
+                }
+                if len(centerSchoolIDs) == 0 {
+                        jsonResponse(w, http.StatusOK, map[string]interface{}{"status": "ok", "deleted": int64(0)})
+                        return
+                }
+                query = query.Where(
+                        "student_id IN (SELECT s.id FROM students s JOIN classes c ON s.class_id = c.id WHERE c.school_id IN ?)",
+                        centerSchoolIDs)
         }
 
         // Filtre matière

@@ -87,6 +87,15 @@ type SyntheseTotals struct {
 // par classe pour remplir chaque ligne CP1/CP2/.../CM2 du tableau.
 func GetSyntheseData(w http.ResponseWriter, r *http.Request) {
         schoolCode := r.URL.Query().Get("school_code")
+        // school_id : lookup direct par ID — utilisé pour les sessions EXAMEN
+        // BLANC GLOBALES (l'interface connaît l'ID de l'école visée — filtre
+        // École — pas forcément son code ministériel).
+        if schoolIDParam := r.URL.Query().Get("school_id"); schoolIDParam != "" && schoolCode == "" {
+                var schByID models.School
+                if err := database.DB.First(&schByID, "id = ?", schoolIDParam).Error; err == nil {
+                        schoolCode = schByID.Code
+                }
+        }
         if schoolCode == "" {
                 // Rétrocompatibilité : si session_id est fourni, retrouver l'école
                 sessionID := r.URL.Query().Get("session_id")
@@ -99,9 +108,18 @@ func GetSyntheseData(w http.ResponseWriter, r *http.Request) {
                         middleware.JSONError(w, "session introuvable", http.StatusNotFound)
                         return
                 }
-                var sch models.School
-                database.DB.First(&sch, "id = ?", session.SchoolID)
-                schoolCode = sch.Code
+                // Session EXAMEN BLANC GLOBALE : aucune école rattachée —
+                // l'école visée (school_id ou school_code) DOIT être fournie.
+                if session.SchoolID == "" {
+                        if schoolCode == "" {
+                                middleware.JSONError(w, "session Examen Blanc globale : précisez school_id ou school_code (école visée)", http.StatusBadRequest)
+                                return
+                        }
+                } else {
+                        var sch models.School
+                        database.DB.First(&sch, "id = ?", session.SchoolID)
+                        schoolCode = sch.Code
+                }
                 // Refill query params
                 q := r.URL.Query()
                 q.Set("school_code", schoolCode)
@@ -144,8 +162,16 @@ func GetSyntheseData(w http.ResponseWriter, r *http.Request) {
                 return
         }
         if role == "director" && school.ID != ctxSchoolID(r) {
-                middleware.JSONError(w, "accès refusé : vous ne pouvez générer la synthèse que pour votre école", http.StatusForbidden)
-                return
+                // Chef de centre — EXAMEN BLANC : le directeur d'une école
+                // rattachée à un centre d'examen (module Écoles) génère aussi
+                // les synthèses EXAMEN BLANC des autres écoles du MÊME centre
+                // (« toutes les écoles de ce centre s'affichent pour la saisie
+                // des notes » — les documents suivent la saisie). Les
+                // compositions restent dans le périmètre de chaque école.
+                if !(evalType == "exam_blanc" && sameExamCenter(ctxSchoolID(r), school.ID)) {
+                        middleware.JSONError(w, "accès refusé : vous ne pouvez générer la synthèse que pour votre école", http.StatusForbidden)
+                        return
+                }
         }
         if role == models.RoleConseiller {
                 // v6 (session 34) — consultation : l'école doit appartenir au secteur
@@ -174,10 +200,17 @@ func GetSyntheseData(w http.ResponseWriter, r *http.Request) {
         var classes []models.Class
         database.DB.Where("school_id = ? AND active = ?", school.ID, true).Order("name ASC").Find(&classes)
 
-        // Approche A : 1 session unique pour (école, année, eval_type, eval_number)
+        // Approche A : 1 session unique pour (école, année, eval_type, eval_number).
+        // EXAMEN BLANC : la session est GLOBALE (une seule pour tous les
+        // centres donc toutes les écoles) — repli sur la session globale
+        // (school_id vide) quand l'école n'a pas de session propre.
         var session models.EvaluationSession
         database.DB.Where("school_id = ? AND year = ? AND eval_type = ? AND eval_number = ?",
                 school.ID, year, evalType, evalNumber).First(&session)
+        if session.ID == "" && evalType == "exam_blanc" {
+                database.DB.Where("school_id = '' AND year = ? AND eval_type = ? AND eval_number = ?",
+                        year, evalType, evalNumber).First(&session)
+        }
 
         // Calculer les résultats UNE FOIS (couvre toutes les classes de l'école)
         // si la session existe. Indexer par student_id pour lookup rapide.

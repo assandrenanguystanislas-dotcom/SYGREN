@@ -256,6 +256,18 @@ func teacherOwnsClass(userID string, cls models.Class) bool {
                 strings.EqualFold(strings.TrimSpace(cls.Name), cours)
 }
 
+// schoolOfStudent — école d'un élève (via sa classe). "" si introuvable.
+// Utilisé par les contrôles des sessions EXAMEN BLANC GLOBALES (la note est
+// rattachée à un élève ; son école doit appartenir à un centre ouvert).
+func schoolOfStudent(st models.Student) string {
+        var cls models.Class
+        if err := database.DB.Select("school_id").
+                First(&cls, "id = ?", st.ClassID).Error; err != nil {
+                return ""
+        }
+        return cls.SchoolID
+}
+
 // examBlancDirectorName — nom inscrit dans la case « Le Directeur » des
 // relevés de notes et synthèses d'une session EXAMEN BLANC (« le centre
 // regroupe un ensemble d'écoles... son nom est inscrit sur tous les
@@ -263,13 +275,17 @@ func teacherOwnsClass(userID string, cls models.Class) bool {
 //
 //  1. nom recueilli par le formulaire « Chef de centre » de CETTE session
 //     (evaluation_sessions.chef_centre_name) — prioritaire ;
-//  2. sinon chef désigné au niveau du CENTRE auquel l'école est rattachée
+//  2. sinon OUVERTURE du centre de l'école dans CETTE session
+//     (session_exam_centers.chef_centre_name — sessions EXAMEN BLANC
+//     GLOBALES : le chef de centre ouvre son centre et son nom enclenche
+//     toutes les écoles du centre) ;
+//  3. sinon chef désigné au niveau du CENTRE auquel l'école est rattachée
 //     (module Écoles, schools.exam_center_id → exam_centers.chef_centre_name) :
 //     TOUTES les écoles du centre affichent le même chef, même si seule une
 //     session du centre a servi à le désigner ;
-//  3. sinon repli sur le centre choisi sur la session
+//  4. sinon repli sur le centre choisi sur la session
 //     (evaluation_sessions.exam_center_id) ;
-//  4. sinon "" — les documents restent signés par le directeur de l'école
+//  5. sinon "" — les documents restent signés par le directeur de l'école
 //     (comportement historique).
 //
 // Le résultat est VIDE hors exam_blanc : les compositions continuent d'être
@@ -281,8 +297,20 @@ func examBlancDirectorName(session *models.EvaluationSession, school *models.Sch
         if n := strings.TrimSpace(session.ChefCentreName); n != "" {
                 return n
         }
-        var ec models.ExamCenter
         if school != nil && school.ExamCenterID != nil && *school.ExamCenterID != "" {
+                // 2. Ouverture du centre de l'école dans CETTE session (sessions
+                // globales — « l'ouverture d'un centre enclenche toutes les
+                // écoles d'un centre avec un chef de centre commun »).
+                var sec models.SessionExamCenter
+                if err := database.DB.Select("chef_centre_name").
+                        First(&sec, "session_id = ? AND exam_center_id = ? AND chef_centre_name != ''",
+                                session.ID, *school.ExamCenterID).Error; err == nil {
+                        if n := strings.TrimSpace(sec.ChefCentreName); n != "" {
+                                return n
+                        }
+                }
+                // 3. Chef mémorisé au niveau du centre.
+                var ec models.ExamCenter
                 if err := database.DB.Select("chef_centre_name").
                         First(&ec, "id = ?", *school.ExamCenterID).Error; err == nil {
                         if n := strings.TrimSpace(ec.ChefCentreName); n != "" {
@@ -291,6 +319,7 @@ func examBlancDirectorName(session *models.EvaluationSession, school *models.Sch
                 }
         }
         if session.ExamCenterID != nil && *session.ExamCenterID != "" {
+                var ec models.ExamCenter
                 if err := database.DB.Select("chef_centre_name").
                         First(&ec, "id = ?", *session.ExamCenterID).Error; err == nil {
                         if n := strings.TrimSpace(ec.ChefCentreName); n != "" {
@@ -299,6 +328,87 @@ func examBlancDirectorName(session *models.EvaluationSession, school *models.Sch
                 }
         }
         return ""
+}
+
+// sessionCenterOpened — participation d'un CENTRE dans une session
+// (session_exam_centers) : vrai si le centre a été OUVERT dans la session
+// (« l'ouverture d'un centre enclenche toutes les écoles d'un centre »).
+// Renvoie la participation (nom du chef commun) quand elle existe.
+func sessionCenterOpened(sessionID, centerID string) (*models.SessionExamCenter, bool) {
+        if sessionID == "" || centerID == "" {
+                return nil, false
+        }
+        var sec models.SessionExamCenter
+        if err := database.DB.First(&sec, "session_id = ? AND exam_center_id = ?",
+                sessionID, centerID).Error; err != nil {
+                return nil, false
+        }
+        return &sec, true
+}
+
+// schoolExamCenterID — centre d'examen de rattachement d'une école
+// (schools.exam_center_id, module Écoles). "" si l'école est hors centre.
+func schoolExamCenterID(schoolID string) string {
+        if schoolID == "" {
+                return ""
+        }
+        var s models.School
+        if err := database.DB.Select("exam_center_id").
+                First(&s, "id = ?", schoolID).Error; err != nil {
+                return ""
+        }
+        if s.ExamCenterID == nil {
+                return ""
+        }
+        return *s.ExamCenterID
+}
+
+// schoolOpenedCenterForSession — école OUVERTE pour une session GLOBALE :
+// l'école est rattachée à un centre qui a été ouvert dans la session
+// (session_exam_centers). C'est la porte d'entrée de la saisie des examens
+// blancs globaux — une école d'un centre non ouvert ne participe pas.
+func schoolOpenedCenterForSession(sessionID, schoolID string) (*models.SessionExamCenter, bool) {
+        return sessionCenterOpened(sessionID, schoolExamCenterID(schoolID))
+}
+
+// openedCenterSchoolIDs — écoles des centres OUVERTS dans une session
+// (base du calcul des résultats des sessions globales : les classes de ces
+// écoles participent à la session).
+func openedCenterSchoolIDs(sessionID string) []string {
+        var centerIDs []string
+        database.DB.Model(&models.SessionExamCenter{}).
+                Where("session_id = ?", sessionID).
+                Pluck("exam_center_id", &centerIDs)
+        if len(centerIDs) == 0 {
+                return nil
+        }
+        var ids []string
+        database.DB.Model(&models.School{}).
+                Where("exam_center_id IN ?", centerIDs).
+                Pluck("id", &ids)
+        return ids
+}
+
+// globalSessionSchoolAllowed — périmètre d'une école dans une session
+// EXAMEN BLANC GLOBALE : l'école doit appartenir à un centre OUVERT dans la
+// session ; le directeur est en outre limité aux écoles de SON centre
+// (admin/inspection : tous les centres ouverts). L'enseignant est refusé.
+func globalSessionSchoolAllowed(role, userSchoolID, sessionID, schoolID string) bool {
+        if schoolID == "" {
+                return false
+        }
+        sec, ok := schoolOpenedCenterForSession(sessionID, schoolID)
+        if !ok {
+                return false // école d'un centre non ouvert (ou hors centre)
+        }
+        if role == "admin" || role == "inspector" {
+                return true
+        }
+        if role == "director" {
+                // Le chef de centre ne travaille que dans SON centre.
+                return userSchoolID != "" && schoolExamCenterID(userSchoolID) == sec.ExamCenterID
+        }
+        return false
 }
 
 // sameExamCenter — vrai si les DEUX écoles sont distinctes et rattachées au

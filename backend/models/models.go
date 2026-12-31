@@ -197,6 +197,41 @@ func (c *ExamCenter) BeforeCreate(tx *gorm.DB) error {
         return nil
 }
 
+// === SessionExamCenter (Ouverture d'un centre d'examen dans une session) ===
+//
+// « chaque école ne doit pas avoir sa session en ce qui concerne les examens
+// blancs. UNE SEULE session concerne tous les centres donc toutes les écoles.
+// L'OUVERTURE d'un centre enclenche toutes les écoles d'un centre avec un
+// chef de centre commun à toutes les écoles de ce centre. »
+//
+// Une session Examen Blanc est donc GLOBALE (evaluation_sessions.school_id =
+// '' — pas de session par école). Le chef de centre OUVERT son centre dans
+// cette session : l'ouverture (une ligne ici, unique par session+centre)
+// enclenche TOUTES les écoles rattachées au centre (schools.exam_center_id) :
+//   - les notes deviennent saisissables pour les élèves CM2 de ces écoles ;
+//   - les classes non-CM2 de chaque école sont exemptées automatiquement ;
+//   - le nom du chef (ChefCentreName) signe « Le Directeur » des relevés et
+//     synthèses de TOUTES les écoles du centre pour CETTE session.
+type SessionExamCenter struct {
+        ID           string `gorm:"primaryKey;type:text" json:"id"`
+        SessionID    string `gorm:"type:text;index" json:"session_id"`
+        ExamCenterID string `gorm:"type:text;index" json:"exam_center_id"`
+        // ChefCentreName — nom & prénoms écrits par le chef de centre au moment
+        // de l'ouverture ; commun à toutes les écoles du centre pour la session.
+        ChefCentreName string `gorm:"type:text;default:''" json:"chef_centre_name"`
+        OpenedAt       time.Time `json:"opened_at"`
+        OpenedBy       string    `gorm:"type:text;default:''" json:"opened_by"`
+        CreatedAt      time.Time `json:"created_at"`
+        UpdatedAt      time.Time `json:"updated_at"`
+}
+
+func (s *SessionExamCenter) BeforeCreate(tx *gorm.DB) error {
+        if s.ID == "" {
+                s.ID = uuid.NewString()
+        }
+        return nil
+}
+
 // === School ===
 type School struct {
         ID      string `gorm:"primaryKey;type:text" json:"id"`
@@ -945,6 +980,9 @@ func AllModels() []interface{} {
                 // Centres d'examen — regroupement des écoles dans les
                 // documents officiels du plan (colonne CENTRES D'EXAMENS)
                 &ExamCenter{},
+                // Examens blancs GLOBAUX — ouverture d'un centre d'examen dans
+                // la session unique (participation session ↔ centre + chef commun)
+                &SessionExamCenter{},
                 // v5 (session 26) — Secteurs d'écoles (conseillers pédagogiques)
                 &Sector{},
                 // v12 — Niveaux sans enseignant (effectifs & redoublants saisis

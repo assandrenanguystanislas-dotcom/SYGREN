@@ -120,9 +120,13 @@ export default function SynthesePage() {
     if (schoolCode) {
       url = `${apiBase}/api/reports/synthese-data?school_code=${encodeURIComponent(schoolCode)}&eval_type=${evalType}&eval_number=${evalNumber}&year=${year}&level_group=${levelGroup}${gatewaySuffix}`;
     } else {
-      // Rétrocompatibilité : session_id
+      // Rétrocompatibilité : session_id (+ school_id pour les sessions
+      // EXAMEN BLANC GLOBALES — l'école visée est passée en paramètre)
       const sessionId = params.get("session_id") || "";
-      url = `${apiBase}/api/reports/synthese-data?session_id=${sessionId}&level_group=${levelGroup}${gatewaySuffix}`;
+      const schoolIdParam = params.get("school_id") || "";
+      url = `${apiBase}/api/reports/synthese-data?session_id=${sessionId}${
+        schoolIdParam ? `&school_id=${encodeURIComponent(schoolIdParam)}` : ""
+      }&level_group=${levelGroup}${gatewaySuffix}`;
     }
 
     fetch(url, {

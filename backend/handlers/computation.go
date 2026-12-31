@@ -199,16 +199,32 @@ func computeSessionResults(sessionID string) (*SessionResults, error) {
         if err := database.DB.First(&session, "id = ?", sessionID).Error; err != nil {
                 return nil, fmt.Errorf("session introuvable")
         }
-        var school models.School
-        if err := database.DB.First(&school, "id = ?", session.SchoolID).Error; err != nil {
-                return nil, fmt.Errorf("école introuvable")
-        }
-
-        // 2. Charger les classes actives de l'école
+        schoolName := ""
         var classes []models.Class
-        if err := database.DB.Where("school_id = ? AND active = ?", session.SchoolID, true).
-                Order("name ASC").Find(&classes).Error; err != nil {
-                return nil, err
+        if session.SchoolID != "" {
+                var school models.School
+                if err := database.DB.First(&school, "id = ?", session.SchoolID).Error; err != nil {
+                        return nil, fmt.Errorf("école introuvable")
+                }
+                schoolName = school.Name
+                // 2. Charger les classes actives de l'école
+                if err := database.DB.Where("school_id = ? AND active = ?", session.SchoolID, true).
+                        Order("name ASC").Find(&classes).Error; err != nil {
+                        return nil, err
+                }
+        } else {
+                // Session EXAMEN BLANC GLOBALE (« une seule session concerne
+                // tous les centres donc toutes les écoles ») : les classes des
+                // écoles des centres OUVERTS dans la session participent
+                // (l'ouverture d'un centre enclenche toutes ses écoles).
+                schoolName = "Session globale — tous les centres"
+                schoolIDs := openedCenterSchoolIDs(session.ID)
+                if len(schoolIDs) > 0 {
+                        if err := database.DB.Where("school_id IN ? AND active = ?", schoolIDs, true).
+                                Order("name ASC").Find(&classes).Error; err != nil {
+                                return nil, err
+                        }
+                }
         }
 
         // 3. Charger les exemptions de la session (1 query, réutilisée pour toutes
@@ -431,7 +447,7 @@ func computeSessionResults(sessionID string) (*SessionResults, error) {
                 ClassName:    "", // multi-classes
                 ClassLevel:   "", // multi-niveaux
                 AverageScale: 20, // échelle agrégée école /20 (moyennes normalisées ; échelle réelle par élève via average_scale)
-                SchoolName:   school.Name,
+                SchoolName:   schoolName,
                 Month:        session.Month,
                 Year:         session.Year,
                 Status:       session.Status,

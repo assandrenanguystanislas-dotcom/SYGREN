@@ -540,10 +540,13 @@ async function exportSyntheseExcelAsync(o: ExportData): Promise<void> {
 export function SyntheseDocument({
   sessionId,
   levelGroup = "primary",
+  schoolId,
   onClose,
 }: {
   sessionId: string;
   levelGroup?: "primary" | "cm2" | "all";
+  /** École visée — requis pour les sessions EXAMEN BLANC GLOBALES. */
+  schoolId?: string;
   onClose: () => void;
 }) {
   // v2 — VERROU D'IMPRESSION : Admin IEP + Super Admin uniquement
@@ -556,8 +559,8 @@ export function SyntheseDocument({
   // Modèle en cours de génération (Word/Excel) — désactive les boutons.
   const [exporting, setExporting] = useState<"doc" | "xlsx" | null>(null);
   const { data, isLoading, error } = useQuery({
-    queryKey: ["synthese-data", sessionId, levelGroup],
-    queryFn: () => reportsApi.getSyntheseData(sessionId, levelGroup),
+    queryKey: ["synthese-data", sessionId, levelGroup, schoolId ?? ""],
+    queryFn: () => reportsApi.getSyntheseData(sessionId, levelGroup, schoolId),
   });
 
   if (isLoading) {

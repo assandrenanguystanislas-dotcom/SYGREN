@@ -24,6 +24,7 @@ import {
   Archive,
   History,
   AlertTriangle,
+  Globe,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -179,23 +180,52 @@ export function SessionsView() {
   // signalée aussi. Une seule requête par (année, école) tant que le dialog
   // est ouvert (react-query dédoublonne les changements de type/numéro).
   const dupNumber = parseInt(form.eval_number, 10) || 0;
+  const isExamBlancForm = form.eval_type === "exam_blanc";
   const dupSchoolId =
     form.scope === "school"
       ? (schoolsData?.schools.find((s) => s.code === form.school_code)?.id ?? "")
       : "";
+  // EXAMEN BLANC : la session est GLOBALE — le doublon se cherche SANS école
+  // (global=1 : « une seule session concerne tous les centres »).
   const { data: dupData, isFetching: dupChecking } = useQuery({
-    queryKey: ["sessions", "dup-check", form.year, dupSchoolId || "all"],
+    queryKey: ["sessions", "dup-check", form.year, isExamBlancForm ? "global" : dupSchoolId || "all"],
     queryFn: () =>
       sessionsApi.list({
         year: parseInt(form.year, 10),
         view: "all",
-        ...(dupSchoolId ? { school_id: dupSchoolId } : {}),
+        ...(isExamBlancForm
+          ? { global: true }
+          : dupSchoolId
+            ? { school_id: dupSchoolId }
+            : {}),
       }),
     enabled: dialogOpen && dupNumber >= 1,
   });
 
   const createMut = useMutation({
     mutationFn: async (data: FormData) => {
+      // === EXAMEN BLANC : session GLOBALE (une seule pour tous les centres
+      // donc toutes les écoles) — « chaque école ne doit pas avoir sa session
+      // en ce qui concerne les examens blancs ». Aucun périmètre d'école : le
+      // chef de centre ouvre son centre dans la saisie des notes.
+      if (data.eval_type === "exam_blanc") {
+        const session = await sessionsApi.create({
+          month: parseInt(data.month, 10),
+          year: parseInt(data.year, 10),
+          eval_type: data.eval_type,
+          eval_number: parseInt(data.eval_number, 10) || 1,
+          open_at: toISO(data.open_at),
+          close_at: toISO(data.close_at),
+          auto_open: data.auto_open,
+        });
+        return {
+          status: "ok",
+          created: session ? 1 : 0,
+          skipped: [] as string[],
+          failed: [] as string[],
+          total_schools: 1,
+        };
+      }
       const result = await sessionsApi.bulkCreate({
         scope: data.scope,
         school_code: data.scope === "school" ? data.school_code : undefined,
@@ -252,11 +282,18 @@ export function SessionsView() {
         vars.scope === "school" && vars.exemptLevels.length > 0
           ? ` · ${vars.exemptLevels.length} exemption(s) appliquée(s)`
           : "";
-      toast.success("Sessions créées", {
-        description: `${result.created} session(s) créée(s)${
-          result.skipped.length > 0 ? ` · ${result.skipped.length} ignorée(s)` : ""
-        }${exMsg}`,
-      });
+      if (vars.eval_type === "exam_blanc") {
+        toast.success("Session Examen Blanc globale créée", {
+          description:
+            "UNE SEULE session pour tous les centres et toutes les écoles — chaque chef de centre ouvre son centre dans la saisie des notes.",
+        });
+      } else {
+        toast.success("Sessions créées", {
+          description: `${result.created} session(s) créée(s)${
+            result.skipped.length > 0 ? ` · ${result.skipped.length} ignorée(s)` : ""
+          }${exMsg}`,
+        });
+      }
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
     },
     onError: (error) => {
@@ -408,6 +445,13 @@ export function SessionsView() {
   if (error) return <ErrorState message={(error as Error).message} />;
 
   const sessions = data?.sessions ?? [];
+  // Session Examen Blanc GLOBALE déjà existante (même année + numéro) —
+  // affichée par l'avertissement anti-doublon du formulaire.
+  const duplicateGlobalSession = isExamBlancForm
+    ? (dupData?.sessions ?? []).find(
+        (s) => s.eval_type === "exam_blanc" && s.eval_number === dupNumber,
+      )
+    : undefined;
   const classes = classesData?.classes ?? [];
   const schools = schoolsData?.schools ?? [];
 
@@ -739,8 +783,28 @@ export function SessionsView() {
           maxWidth="sm:max-w-lg"
         >
           <form onSubmit={onSubmit} className="space-y-4 pt-2">
-            {/* Périmètre : toutes les écoles ou une école spécifique */}
-            <div className="space-y-2">
+            {/* === EXAMEN BLANC : session GLOBALE === « chaque école ne doit pas
+                avoir sa session en ce qui concerne les examens blancs. Une
+                seule session concerne tous les centres donc toutes les écoles. » */}
+            {form.eval_type === "exam_blanc" && (
+              <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 space-y-1">
+                <p className="text-xs font-semibold text-sky-800 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5" />
+                  Session GLOBALE — tous les centres, toutes les écoles
+                </p>
+                <p className="text-[11px] text-sky-700">
+                  UNE SEULE session Examen Blanc pour tout le monde (pas de
+                  session par école). Après création, chaque chef de centre
+                  choisit son centre et ouvre son nom dans la saisie des notes :
+                  toutes les écoles de son centre s&apos;affichent pour la saisie
+                  (CM2), et son nom signe leurs relevés et synthèses.
+                </p>
+              </div>
+            )}
+
+            {/* Périmètre : toutes les écoles ou une école spécifique (hors
+                Examen Blanc — la session globale n'a pas d'école) */}
+            <div className={form.eval_type === "exam_blanc" ? "hidden" : "space-y-2"}>
               <Label>Périmètre</Label>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -882,7 +946,7 @@ export function SessionsView() {
                 </Select>
                 <p className="text-[11px] text-muted-foreground">
                   {form.eval_type === "exam_blanc"
-                    ? "⚠️ Examen Blanc réservé au CM2 — inclut la matière EPS."
+                    ? "Session GLOBALE unique (tous les centres, toutes les écoles) — réservée au CM2, inclut la matière EPS."
                     : form.eval_type === "composition_passage"
                       ? "Évaluation de fin d'année — alimente la « Moyenne de la composition de passage » des Résultats de fin d'année."
                       : "Composition classique (sans EPS sauf si configurée pour la classe)."}
@@ -1010,6 +1074,25 @@ export function SessionsView() {
                 Détecte À L'AVANCE une session existante (même école, année,
                 type, numéro — tous statuts confondus, miroir exact du 409
                 backend) et l'affiche AVANT l'envoi. */}
+            {isExamBlancForm && duplicateGlobalSession && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs space-y-1">
+                <p className="font-semibold text-amber-800 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  La session Examen Blanc globale existe déjà
+                </p>
+                <p className="text-amber-700">
+                  La session Examen Blanc N°{duplicateGlobalSession.eval_number} {form.year} existe
+                  déjà (statut «{" "}
+                  {SESSION_STATUS_CONFIG[
+                    duplicateGlobalSession.status as keyof typeof SESSION_STATUS_CONFIG
+                  ]?.label ?? duplicateGlobalSession.status}
+                  »). UNE SEULE session Examen Blanc concerne tous les centres :
+                  ouvrez votre centre dans la saisie des notes au lieu d'en
+                  créer une nouvelle (choisissez un autre numéro si c'est une
+                  autre évaluation).
+                </p>
+              </div>
+            )}
             {form.scope === "school" && duplicateSchoolSession && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs space-y-1">
                 <p className="font-semibold text-amber-800 flex items-center gap-1.5">

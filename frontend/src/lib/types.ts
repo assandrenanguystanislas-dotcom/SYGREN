@@ -807,6 +807,30 @@ export interface SessionWithDetails extends EvaluationSession {
   completion_rate: number;
 }
 
+// === Examens blancs GLOBAUX — ouverture d'un centre d'examen ===
+// « chaque école ne doit pas avoir sa session en ce qui concerne les examens
+// blancs. Une seule session concerne tous les centres donc toutes les écoles.
+// L'ouverture d'un centre enclenche toutes les écoles d'un centre avec un
+// chef de centre commun à toutes les écoles de ce centre. » Une session
+// Examen Blanc est GLOBALE (school_id = '') ; le chef de centre OUVRE son
+// centre dans la saisie des notes (participation session ↔ centre) — les
+// écoles rattachées au centre deviennent saisissables (CM2) et le nom du
+// chef signe « Le Directeur » de leurs relevés et synthèses.
+export interface SessionExamCenter {
+  id: string;
+  session_id: string;
+  exam_center_id: string;
+  chef_centre_name: string;
+  opened_at: string;
+  opened_by: string;
+}
+
+export interface SessionExamCenterWithDetails extends SessionExamCenter {
+  exam_center_name?: string;
+  school_count: number;
+  schools: ExamCenterSchool[];
+}
+
 // === Task 84 — Fichiers CM2 (module Résultats) — groupés PAR CENTRE DE
 // COMPOSITION (rattachement exam_center_id des écoles, module Écoles) ===
 // Notes GÉNÉRÉES depuis le module Évaluations : aucune saisie ici. Les
