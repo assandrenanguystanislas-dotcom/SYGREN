@@ -78,7 +78,18 @@ func ListStudents(w http.ResponseWriter, r *http.Request) {
                 // dossier (users.cours — cf. teacherClassCondition dans helpers.go).
                 cond, args := teacherClassCondition(ctxUserID(r))
                 query = query.Where(cond, args...)
-        }
+        
+	case models.RoleCenterPresident:
+		// Examens blancs par CENTRE — élèves des écoles rattachées au
+		// centre du président connecté par code (les filtres class_id /
+		// school_id demandés par la grille de saisie s'ajoutent).
+		centerID := ctxCenterID(r)
+		if centerID == "" {
+			jsonResponse(w, http.StatusOK, map[string]interface{}{"students": []interface{}{}, "count": 0})
+			return
+		}
+		query = query.Where("classes.school_id IN ?", centerSchoolIDs(centerID))
+}
 
         if classFilter != "" {
                 query = query.Where("students.class_id = ?", classFilter)

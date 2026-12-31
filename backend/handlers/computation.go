@@ -606,7 +606,7 @@ func GetSessionResults(w http.ResponseWriter, r *http.Request) {
                 switch ctxRole(r) {
                 case "admin", "inspector":
                         if s := r.URL.Query().Get("school_id"); s != "" {
-                                if !globalSessionSchoolAllowed(ctxRole(r), "", sessionID, s) {
+                                if !globalSessionSchoolAllowed(ctxRole(r), "", ctxCenterID(r), sessionID, s) {
                                         middleware.JSONError(w, "cette école ne participe pas à cette session (centre d'examen non ouvert)", http.StatusBadRequest)
                                         return
                                 }

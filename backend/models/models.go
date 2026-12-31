@@ -22,6 +22,18 @@ const (
         // secteur (module Écoles > SECTEURS D'ECOLES) — voit uniquement les
         // directeurs et les adjoints au directeur des écoles de son secteur.
         RoleConseiller = "conseiller"
+        // Examens blancs par CENTRE — identités SANS compte users (token
+        // seul, l'Auth ne consulte pas users) :
+        //   - exam_admin : accès à l'écran de gestion « Centres d'examens »
+        //     via le code d'accès maître 0011 (génération des codes des
+        //     présidents) — pilule insérée ENTRE Admin et Directeur ;
+        //   - center_president : président d'un centre d'examen — saisit les
+        //     notes d'examen blanc des écoles de SON centre avec le code
+        //     généré pour lui. Validité : tant que la session d'examen blanc
+        //     est ouverte ; dès la clôture, le code n'est plus valable
+        //     (contrôle serveur au login comme à chaque écriture de notes).
+        RoleExamAdmin       = "exam_admin"
+        RoleCenterPresident = "center_president"
 )
 
 // AllRoles returns the list of valid roles (used by RBAC middleware)
@@ -228,6 +240,48 @@ type SessionExamCenter struct {
 func (s *SessionExamCenter) BeforeCreate(tx *gorm.DB) error {
         if s.ID == "" {
                 s.ID = uuid.NewString()
+        }
+        return nil
+}
+
+// === ExamCenterCode (code d'accès du président de centre — examens blancs) ===
+// Un code d'accès numérique (6 chiffres) généré par l'admin IEP / le Super
+// Admin / le titulaire du code maître 0011 pour UN centre d'examen, LA
+// session Examen Blanc GLOBALE (groupe année + numéro) et UN président
+// désigné (nom et prénoms de la bande déroulante). Le président saisit ce
+// code à l'écran de connexion (pilule « Examens blancs ») pour accéder à
+// SON centre.
+//
+// VALIDITÉ — « une fois la session terminée ce code n'est plus valable » :
+// aucune date d'expiration stockée — le serveur recalcule à chaque accès la
+// présence de LA session exam_blanc GLOBALE du groupe (année, numéro) dans
+// sa phase de saisie avec le centre OUVERT (participation
+// session_exam_centers). Session validée / annulée / archivée → code refusé
+// (login comme écriture de notes).
+//
+// Statut : active | revoked (révocation manuelle avant la clôture).
+// Unicité : index unique PARTIEL sur code parmi les actifs (les codes des
+// anciennes sessions ne bloquent pas les nouveaux) — créé en SQL brut au
+// boot (database.go) et synchronisé Neon avant push.
+type ExamCenterCode struct {
+        ID            string         `gorm:"primaryKey;type:text" json:"id"`
+        Code          string         `gorm:"type:text;index" json:"code"`
+        CenterID      string         `gorm:"type:text;index" json:"center_id"`
+        IEPID         string         `gorm:"type:text;index" json:"iep_id"`
+        PresidentName string         `gorm:"type:text" json:"president_name"` // nom et prénoms
+        SessionMonth  int            `json:"session_month"`
+        SessionYear   int            `json:"session_year"`
+        EvalNumber    int            `json:"eval_number"` // N° de l'examen blanc
+        Status        string         `gorm:"type:text;default:active" json:"status"`
+        CreatedBy     *string        `gorm:"type:text" json:"created_by,omitempty"`
+        CreatedAt     time.Time      `json:"created_at"`
+        UpdatedAt     time.Time      `json:"updated_at"`
+        DeletedAt     gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+func (c *ExamCenterCode) BeforeCreate(tx *gorm.DB) error {
+        if c.ID == "" {
+                c.ID = uuid.NewString()
         }
         return nil
 }
@@ -983,6 +1037,9 @@ func AllModels() []interface{} {
                 // Examens blancs GLOBAUX — ouverture d'un centre d'examen dans
                 // la session unique (participation session ↔ centre + chef commun)
                 &SessionExamCenter{},
+                // Examens blancs par centre — codes d'accès des présidents
+                // (validité bornée à l'ouverture de la session d'examen blanc)
+                &ExamCenterCode{},
                 // v5 (session 26) — Secteurs d'écoles (conseillers pédagogiques)
                 &Sector{},
                 // v12 — Niveaux sans enseignant (effectifs & redoublants saisis

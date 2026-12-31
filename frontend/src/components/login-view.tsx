@@ -44,6 +44,7 @@ export function LoginView() {
   // Déconnexion automatique (20 min d'inactivité) : bannière « Session
   // expirée » + bouton « Se reconnecter » (demande utilisateur).
   const sessionExpired = useAuthStore((s) => s.sessionExpired);
+  const examBlancLogin = useAuthStore((s) => s.examBlancLogin);
   const [submitting, setSubmitting] = useState(false);
   // Demande utilisateur : « en plus du bouton se reconnecter ajouter un bouton
   // QUITTER ». quitting = vrai quand l'écran d'adieu est affiché (la fermeture
@@ -54,8 +55,11 @@ export function LoginView() {
   // Task 26 — ajout de l'onglet « Parent » : code ET mot de passe = numéro
   // de téléphone. Tout le reste est grisé pour le parent sauf le Portail
   // Parent (dashboard-shell + page.tsx).
+  // Examens blancs par CENTRE — pilule « Examens blancs » insérée ENTRE
+  // Admin et Directeur : connexion par CODE d'accès seul (0011 = écran de
+  // gestion « Centres d'examens » ; code généré = président de centre).
   const [loginRole, setLoginRole] = useState<
-    "admin" | "director" | "teacher" | "parent" | "conseiller"
+    "admin" | "exam" | "director" | "teacher" | "parent" | "conseiller"
   >("director");
 
   // Config adaptative selon le rôle sélectionné.
@@ -66,6 +70,9 @@ export function LoginView() {
   // de passe.
   const roleConfig = {
     admin: { label: "Email", placeholder: "admin@sygren.ci" },
+    // Examens blancs — le CODE est l'identité : 0011 (administration) ou
+    // le code généré communiqué au président de son centre.
+    exam: { label: "Code d'accès", placeholder: "ex : 0011" },
     // Format réel des codes écoles (base officielle) : lettre E + chiffres
     director: { label: "Code école", placeholder: "ex: E001103" },
     teacher: { label: "Code école", placeholder: "ex: E001103" },
@@ -86,6 +93,7 @@ export function LoginView() {
 
   const roles = [
     { v: "admin" as const, l: "Admin" },
+    { v: "exam" as const, l: "Examens blancs" },
     { v: "director" as const, l: "Directeur" },
     { v: "teacher" as const, l: "Adjoint(e) au directeur" },
     { v: "parent" as const, l: "Parent" },
@@ -182,6 +190,29 @@ export function LoginView() {
       });
     } catch (e) {
       toast.error("Échec de connexion", {
+        description: e instanceof Error ? e.message : "Erreur inconnue",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  // === Examens blancs — connexion par CODE ===
+  const [examCode, setExamCode] = useState("");
+  async function onExamSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!examCode.trim()) return;
+    setSubmitting(true);
+    try {
+      const user = await examBlancLogin(examCode.trim());
+      toast.success(`Bienvenue, ${user.full_name} !`, {
+        description:
+          user.role === "exam_admin"
+            ? "Espace « Examens blancs » — gestion des centres d'examens"
+            : "Espace « Examens blancs » — saisie des notes de votre centre",
+      });
+    } catch (e) {
+      toast.error("Connexion refusée", {
         description: e instanceof Error ? e.message : "Erreur inconnue",
       });
     } finally {
@@ -366,6 +397,55 @@ export function LoginView() {
             </div>
 
             <Form {...form}>
+              {/* === Examens blancs — UN SEUL champ : le CODE d'accès ===
+                  Pilule « Examens blancs » (entre Admin et Directeur) :
+                  0011 → écran de gestion « Centres d'examens » (génération
+                  des codes) ; code généré → président de son centre. Pas de
+                  mot de passe : le code EST l'identité (contrôle serveur,
+                  code inutilisable dès la fin de la session). */}
+              {loginRole === "exam" ? (
+                <form
+                  onSubmit={onExamSubmit}
+                  className="space-y-4"
+                  noValidate
+                >
+                  <div>
+                    <label className="text-sm font-medium">Code d&apos;accès</label>
+                    <div className="relative mt-1.5">
+                      <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                      <Input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        value={examCode}
+                        onChange={(e) => setExamCode(e.target.value)}
+                        placeholder="ex : 0011"
+                        className="pl-9 tracking-[0.3em] font-mono"
+                        disabled={submitting}
+                      />
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-1.5">
+                      Président de centre : saisissez le code communiqué par
+                      l&apos;administration — il n&apos;est valable que tant que la
+                      session d&apos;examen blanc est ouverte.
+                    </p>
+                  </div>
+                  <Button
+                    type="submit"
+                    className="w-full h-11 text-base shadow-md shadow-primary/20"
+                    disabled={submitting || !examCode.trim()}
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Connexion en cours…
+                      </>
+                    ) : (
+                      "Accéder aux examens blancs"
+                    )}
+                  </Button>
+                </form>
+              ) : (
               <form
                 onSubmit={form.handleSubmit(onSubmit)}
                 className="space-y-4"
@@ -457,6 +537,7 @@ export function LoginView() {
                   </Button>
                 )}
               </form>
+              )}
             </Form>
 
             {/* Task 26 — auto-inscription (directeur / enseignant uniquement) */}

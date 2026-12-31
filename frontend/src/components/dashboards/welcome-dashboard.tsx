@@ -283,6 +283,13 @@ function buildStats(role: Role, d: StatsData): StatCard[] {
         { label: "Niveaux", value: String(d.conseillerLevelCount), hint: "état nominatif — tenus + sans enseignant", icon: <BookOpen className="w-5 h-5" />, tone: "neutral" },
         { label: "Élèves", value: String(d.conseillerStudentCount), hint: "état nominatif — effectifs du personnel", icon: <Network className="w-5 h-5" />, tone: "orange" },
       ];
+    case "exam_admin":
+    case "center_president":
+      // Examens blancs par CENTRE — identités par CODE (sans compte
+      // users) : elles n'atterrissent JAMAIS ici (shell dédié
+      // ExamBlancShell, hors DashboardShell) — cas exhaustifs requis par
+      // le type Role.
+      return [];
   }
 }
 
@@ -316,4 +323,9 @@ const QUICK_ACTIONS: Record<
   conseiller: [
     { label: "Mon Secteur", hint: "Écoles, directeurs et adjoints", view: "conseiller", icon: <Network className="w-4 h-4" /> },
   ],
+  // Examens blancs par CENTRE — identités par CODE : jamais dans le
+  // DashboardShell (shell dédié ExamBlancShell) — clés requises par le
+  // type Record<Role, ...>.
+  exam_admin: [],
+  center_president: [],
 };

@@ -12,6 +12,7 @@ import { Providers } from "@/components/providers";
 import { useAuthStore } from "@/lib/auth-store";
 import { useIdleLogout } from "@/lib/idle-logout";
 import { LoginView } from "@/components/login-view";
+import { ExamBlancShell } from "@/components/exam-blanc-shell";
 import {
   DashboardShell,
   NAV_ITEMS,
@@ -245,6 +246,14 @@ function AppContent() {
   // Non connecté → vue de connexion
   if (!token || !user) {
     return <LoginView />;
+  }
+
+  // Examens blancs par CENTRE — identités par CODE (sans compte users) :
+  // exam_admin (code maître 0011) et center_president (code généré) ont
+  // leur shell DÉDIÉ, hors nav dynamique — ni DashboardShell, ni modules[],
+  // ni changement de mot de passe forcé (pas de mot de passe).
+  if (user.role === "exam_admin" || user.role === "center_president") {
+    return <ExamBlancShell />;
   }
 
   // Mot de passe temporaire → forcer le changement

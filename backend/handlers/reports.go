@@ -155,7 +155,7 @@ func GetReleveData(w http.ResponseWriter, r *http.Request) {
                         middleware.JSONError(w, "classe introuvable", http.StatusBadRequest)
                         return
                 }
-                if !globalSessionSchoolAllowed("director", ctxSchoolID(r), session.ID, cls.SchoolID) {
+                if !globalSessionSchoolAllowed("director", ctxSchoolID(r), ctxCenterID(r), session.ID, cls.SchoolID) {
                         middleware.JSONError(w, "accès refusé : cette classe n'appartient pas à votre centre d'examen", http.StatusForbidden)
                         return
                 }
@@ -489,7 +489,7 @@ func ListReleveClasses(w http.ResponseWriter, r *http.Request) {
                         middleware.JSONError(w, "session Examen Blanc globale : précisez school_id (école du centre visée)", http.StatusBadRequest)
                         return
                 }
-                if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), session.ID, targetSchoolID) {
+                if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), ctxCenterID(r), session.ID, targetSchoolID) {
                         middleware.JSONError(w, "accès refusé : cette école n'appartient pas à un centre d'examen ouvert pour cette session", http.StatusForbidden)
                         return
                 }

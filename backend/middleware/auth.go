@@ -27,6 +27,10 @@ const (
 	// CtxUser stores the full User record (Architecture D) — fetched once per request
 	// by the Auth middleware so handlers don't need to re-query.
 	CtxUser ctxKey = "user"
+	// CtxCenterID — examens blancs par centre : centre d'examen du
+	// président connecté par CODE (rôle center_president). Vide pour
+	// tous les autres rôles.
+	CtxCenterID ctxKey = "center_id"
 )
 
 // JSONError writes a JSON error response.
@@ -54,6 +58,40 @@ func Auth(cfg *config.Config) func(http.Handler) http.Handler {
 			claims, err := utils.ParseToken(cfg.JWTSecret, authHeader)
 			if err != nil {
 				JSONError(w, "token invalide ou expiré", http.StatusUnauthorized)
+				return
+			}
+
+			// === Examens blancs par CENTRE — identités par CODE (sans compte users) ===
+			//
+			// Deux rôles techniques se connectent SANS compte dans
+			// la table users, via la pilule « Examens blancs » de
+			// l'écran de connexion :
+			//   - exam_admin (code maître 0011) : écran de gestion
+			//     « Centres d'examens » (génération des codes) ;
+			//   - center_president (code généré) : président d'un
+			//     centre — saisie des notes des écoles de SON centre.
+			//
+			// Pour center_president, LA SOURCE DE VÉRITÉ est la
+			// ligne exam_center_codes rechargée À CHAQUE REQUÊTE :
+			// une révocation (ou une suppression) est donc effective
+			// immédiatement, sans attendre l'expiration du JWT.
+			if claims.Role == models.RoleExamAdmin || claims.Role == models.RoleCenterPresident {
+				ctx := context.WithValue(r.Context(), CtxUserID, claims.UserID)
+				ctx = context.WithValue(ctx, CtxRole, claims.Role)
+				if claims.Role == models.RoleCenterPresident {
+					var code models.ExamCenterCode
+					if err := database.DB.First(&code, "id = ?", claims.UserID).Error; err != nil {
+						JSONError(w, "code invalide ou révoqué — reconnectez-vous", http.StatusUnauthorized)
+						return
+					}
+					if code.Status != "active" {
+						JSONError(w, "code révoqué — demandez un nouveau code à l'administration", http.StatusUnauthorized)
+						return
+					}
+					ctx = context.WithValue(ctx, CtxIEPID, code.IEPID)
+					ctx = context.WithValue(ctx, CtxCenterID, code.CenterID)
+				}
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
 

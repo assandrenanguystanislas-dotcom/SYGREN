@@ -150,6 +150,35 @@ func ListSessions(w http.ResponseWriter, r *http.Request) {
                         schoolID = cls.SchoolID
                 }
                 query = query.Where("evaluation_sessions.school_id = ?", schoolID)
+        case models.RoleCenterPresident:
+                // Examens blancs par CENTRE — le président connecté par CODE
+                // voit les sessions exam_blanc du groupe (année + numéro) de
+                // SON code : la session GLOBALE (elle concerne toutes les
+                // écoles) + les sessions par école des écoles de SON centre
+                // (compatibilité historique). Aucun autre type de session.
+                code := ctxExamCode(r)
+                centerID := ctxCenterID(r)
+                if code == nil || centerID == "" {
+                        jsonResponse(w, http.StatusOK, map[string]interface{}{"sessions": []interface{}{}, "count": 0})
+                        return
+                }
+                groupCond := "(evaluation_sessions.eval_type = ? AND evaluation_sessions.year = ? AND evaluation_sessions.eval_number = ?)"
+                if req := r.URL.Query().Get("school_id"); req != "" {
+                        // École choisie dans la grille de saisie : sessions
+                        // exam_blanc de CETTE école (si elle appartient au
+                        // centre) + session globale (elle la concerne aussi).
+                        query = query.Where(
+                                "(("+globalExamBlancCond+" AND evaluation_sessions.year = ? AND evaluation_sessions.eval_number = ?) OR ("+
+                                        groupCond+" AND evaluation_sessions.school_id = ?))",
+                                code.SessionYear, code.EvalNumber,
+                                "exam_blanc", code.SessionYear, code.EvalNumber, req)
+                } else {
+                        query = query.Where(
+                                "(("+globalExamBlancCond+" AND evaluation_sessions.year = ? AND evaluation_sessions.eval_number = ?) OR ("+
+                                        groupCond+" AND evaluation_sessions.school_id IN ?))",
+                                code.SessionYear, code.EvalNumber,
+                                "exam_blanc", code.SessionYear, code.EvalNumber, centerSchoolIDs(centerID))
+                }
         default:
                 // admin/inspector : toutes les sessions. Avec un filtre école
                 // explicite, la session Examen Blanc GLOBALE reste visible
@@ -167,10 +196,11 @@ func ListSessions(w http.ResponseWriter, r *http.Request) {
         if v := r.URL.Query().Get("month"); v != "" {
                 query = query.Where("evaluation_sessions.month = ?", v)
         }
-        if v := r.URL.Query().Get("school_id"); v != "" && role != "admin" && role != "inspector" && role != "director" {
+        if v := r.URL.Query().Get("school_id"); v != "" && role != "admin" && role != "inspector" && role != "director" && role != models.RoleCenterPresident {
                 // NB : pour admin/inspector, le filtre école a déjà été appliqué
                 // dans le switch (avec conservation des sessions globales) ; le
-                // directeur idem (périmètre + sessions globales dans le switch).
+                // directeur idem (périmètre + sessions globales dans le switch) ;
+                // le président de centre idem (sessions globales de son code).
                 query = query.Where("evaluation_sessions.school_id = ?", v)
         }
 
@@ -1163,7 +1193,7 @@ func CreateExemption(w http.ResponseWriter, r *http.Request) {
                 // Session GLOBALE : la classe doit appartenir à une école d'un
                 // centre ouvert (directeur : SON centre uniquement).
                 if session.SchoolID == "" {
-                        if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), session.ID, cls.SchoolID) {
+                        if !globalSessionSchoolAllowed(ctxRole(r), ctxSchoolID(r), ctxCenterID(r), session.ID, cls.SchoolID) {
                                 middleware.JSONError(w, "la classe n'appartient pas à un centre d'examen ouvert pour cette session", http.StatusBadRequest)
                                 return
                         }
@@ -1245,10 +1275,18 @@ func DeleteExemption(w http.ResponseWriter, r *http.Request) {
 // (Fix D) qui charge les exemptions 1× par session au lieu de 1× par classe.
 func isExemptedList(exemptions []models.SessionExemption, classID, level string) bool {
         for _, e := range exemptions {
+                // Exemption PAR CLASSE (ClassID renseigné) : ne matcher QUE la
+                // classe. Le niveau copié à la création ne doit JAMAIS servir
+                // au match — CM1 et CM2 partagent le niveau « CM » : matcher
+                // par niveau exclurait à tort TOUS les élèves CM2 des examens
+                // blancs (bug découvert par le test E2E : « la classe de cet
+                // élève est exemptée » sur toute saisie CM2).
                 if e.ClassID != nil && classID != "" && *e.ClassID == classID {
                         return true
                 }
-                if e.Level != nil && level != "" && *e.Level == level {
+                // Exemption PAR NIVEAU (ClassID nil) : s'applique à toutes les
+                // classes du niveau concerné.
+                if e.ClassID == nil && e.Level != nil && level != "" && *e.Level == level {
                         return true
                 }
         }

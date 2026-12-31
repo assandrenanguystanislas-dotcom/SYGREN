@@ -439,6 +439,16 @@ func IsIrreducible(roleName, module string) bool {
 	switch roleName {
 	case RoleAdmin:
 		return module != ModuleUsersConseiller
+	case RoleCenterPresident:
+		// Examens blancs par centre — le président de centre saisit (et
+		// corrige/efface) les notes d'examen blanc des écoles de SON centre
+		// tant que la session est ouverte : la route d'écriture des notes
+		// est protégée par RequireModule(grades, write) que le président
+		// n'a pas dans la matrice (rôle technique hors UI Permissions).
+		// Le PÉRIMÈTRE reste garanti par les handlers : getSessionForUser
+		// vérifie session exam_blanc ∈ écoles de SON centre + groupe
+		// (année, numéro) de SON code, et le statut open de la session.
+		return module == ModuleGrades
 	}
 	return false
 }

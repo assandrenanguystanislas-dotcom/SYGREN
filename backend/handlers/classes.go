@@ -83,7 +83,19 @@ func ListClasses(w http.ResponseWriter, r *http.Request) {
                 // autres classes de l'école.
                 cond, args := teacherClassCondition(ctxUserID(r))
                 query = query.Where(cond, args...)
-        }
+        
+	case models.RoleCenterPresident:
+		// Examens blancs par CENTRE — classes des écoles rattachées au
+		// centre du président connecté par code (les filtres optionnels
+		// school_id ci-dessus s'ajoutent : une école choisie dans la
+		// grille de saisie borne encore la liste).
+		centerID := ctxCenterID(r)
+		if centerID == "" {
+			jsonResponse(w, http.StatusOK, map[string]interface{}{"classes": []interface{}{}, "count": 0})
+			return
+		}
+		query = query.Where("school_id IN ?", centerSchoolIDs(centerID))
+}
 
         var classes []models.Class
         if err := query.Order("name ASC").Find(&classes).Error; err != nil {

@@ -74,6 +74,15 @@ import { cn } from "@/lib/utils";
 interface GradesGridProps {
   // Session sélectionnée (passée par la vue parent pour le mode "saisie enseignant")
   initialSessionId?: string;
+  // Restreint la liste des sessions au type demandé :
+  //   - "composition" : compositions (mensuelles + passage) — SANS les
+  //     examens blancs (onglet Compositions → « Saisie des notes des
+  //     compositions ») ;
+  //   - "exam_blanc" : uniquement les examens blancs.
+  restrictEvalType?: "composition" | "exam_blanc";
+  // Intitulé affiché dans l'en-tête de la grille (ex : « Saisie des notes
+  // des compositions ») — par défaut « Saisie des notes ».
+  title?: string;
 }
 
 // === Moyenne « au fur et à mesure » — miroir exact de computeSessionResults ===
@@ -126,7 +135,7 @@ function fmtPoints(n: number): string {
 // (Radix Select interdit les SelectItem avec value="").
 const NO_CENTER = "__hors_centre__";
 
-export function GradesGrid({ initialSessionId }: GradesGridProps) {
+export function GradesGrid({ initialSessionId, restrictEvalType, title }: GradesGridProps) {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
 
@@ -138,10 +147,14 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
   const isAdmin = user?.role === "admin";
   const isInspector = user?.role === "inspector";
   const isTeacher = user?.role === "teacher";
+  // Examens blancs par CENTRE — le président (identité par CODE) choisit
+  // son école dans la bande déroulante (écoles de SON centre, scope
+  // serveur), puis une classe, puis la session de l'école.
+  const isPresident = user?.role === "center_president";
   // Cascade stricte (même logique que students/results/bulletins)
-  // - admin/inspector : doivent choisir une école → puis une classe → puis une session
+  // - admin/inspector/président de centre : doivent choisir une école → puis une classe → puis une session
   // - director/teacher : école figée (RBAC backend) → choisissent une classe → session
-  const needsSchoolSelect = isAdmin || isInspector;
+  const needsSchoolSelect = isAdmin || isInspector || isPresident;
 
   // === Cascade : École → Classe → Session ===
   // schoolFilter démarre à "" (vide) pour admin/inspector → doit choisir
@@ -220,11 +233,20 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
     const globals = (globalSessionsData?.sessions ?? []).filter(
       (g) => !schoolSessions.some((s) => s.id === g.id),
     );
-    const all = [...globals, ...schoolSessions];
+    const all = [...globals, ...schoolSessions].filter((s) =>
+      // restrictEvalType (« Saisie des notes des compositions ») : les
+      // compositions MENSUELLES + de PASSAGE — l'examen blanc a son écran
+      // dédié (Centres d'examens / président de centre).
+      restrictEvalType === "composition"
+        ? s.eval_type !== "exam_blanc"
+        : restrictEvalType === "exam_blanc"
+          ? s.eval_type === "exam_blanc"
+          : true,
+    );
     return all.sort((a, b) =>
       a.year === b.year ? b.month - a.month : b.year - a.year,
     );
-  }, [sessionsData, globalSessionsData]);
+  }, [sessionsData, globalSessionsData, restrictEvalType]);
   const selectedSessionId = explicitSessionId;
 
   // Charger les détails de la session sélectionnée
@@ -255,7 +277,11 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
   const exemptedLevels = useMemo(
     () =>
       new Set(
+        // Uniquement les exemptions PAR NIVEAU (class_id absent — miroir du
+        // correctif serveur isExemptedList : CM1 et CM2 partagent le niveau
+        // « CM », une exemption de classe CM1 ne doit PAS masquer le CM2).
         exemptions
+          .filter((e) => !e.class_id)
           .map((e) => e.level ?? null)
           .filter((v): v is string => !!v),
       ),
@@ -873,7 +899,7 @@ export function GradesGrid({ initialSessionId }: GradesGridProps) {
                 <ClipboardList className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="font-semibold text-base">Saisie des notes</h2>
+                <h2 className="font-semibold text-base">{title ?? "Saisie des notes"}</h2>
                 <p className="text-xs text-muted-foreground">
                   {waitingForSchool
                     ? "Sélectionnez une école pour commencer"

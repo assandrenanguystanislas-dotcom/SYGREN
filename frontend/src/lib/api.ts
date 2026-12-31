@@ -80,6 +80,12 @@ import type {
   // Examens blancs GLOBAUX — ouverture d'un centre d'examen
   SessionExamCenter,
   SessionExamCenterWithDetails,
+  // Examens blancs par CENTRE — codes d'accès des présidents
+  ExamBlancGroup,
+  ExamBlancPresidentOption,
+  ExamBlancCodeWithDetails,
+  ExamBlancLoginResponse,
+  ExamCenterCode,
   // Secteurs d'écoles & Conseillers (v5 session 26)
   Sector,
   SectorWithStats,
@@ -198,6 +204,17 @@ export const authApi = {
     apiFetch<LoginResponse>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ identifier, password }),
+    }),
+
+  /** Examens blancs par CENTRE — login par code d'accès (pilule
+   *  « Examens blancs » entre Admin et Directeur) :
+   *  - code maître 0011 → rôle exam_admin (gestion « Centres d'examens ») ;
+   *  - code généré actif → rôle center_president (saisie de SON centre,
+   *    tant que la session d'examen blanc est ouverte). */
+  examBlancLogin: (code: string) =>
+    apiFetch<ExamBlancLoginResponse>("/api/auth/exam-blanc", {
+      method: "POST",
+      body: JSON.stringify({ code }),
     }),
 
   /** Task 26 — Auto-inscription Directeur / Enseignant (PUBLIC — fin de la
@@ -439,6 +456,57 @@ export const examCentersApi = {
    */
   listSchools: (centerId: string) =>
     apiFetch<ExamCenterSchoolsResponse>(`/api/exam-centers/${centerId}/schools`),
+};
+
+// === Examens blancs par CENTRE — codes d'accès des présidents ===
+// Écran « Saisie des notes examens blancs » → « Centres d'examens » :
+// choisir une session (groupe année + numéro), la bande déroulante
+// « Nom et prénoms » (présidents), le centre → code généré affiché à
+// l'écran (valable tant que la session est ouverte).
+
+export const examBlancApi = {
+  /** Groupes de sessions d'examen blanc disponibles (année + numéro). */
+  groups: () =>
+    apiFetch<{ groups: ExamBlancGroup[]; count: number }>(
+      "/api/exam-blanc/groups",
+    ),
+
+  /** Bande déroulante « Nom et prénoms » — directeurs du périmètre. */
+  presidents: () =>
+    apiFetch<{ presidents: ExamBlancPresidentOption[]; count: number }>(
+      "/api/exam-blanc/presidents",
+    ),
+
+  /** Génère le code d'accès du président d'un centre (session + centre + président). */
+  createCode: (data: {
+    session_year: number;
+    eval_number: number;
+    center_id: string;
+    president_name: string;
+  }) =>
+    apiFetch<{
+      code: ExamCenterCode;
+      center_name: string;
+      center_opened: boolean;
+      schools_count: number;
+      exempted_classes: number;
+      open_sessions: number;
+    }>("/api/exam-blanc/codes", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  /** Codes générés du périmètre (validité calculée côté serveur). */
+  listCodes: () =>
+    apiFetch<{ codes: ExamBlancCodeWithDetails[]; count: number }>(
+      "/api/exam-blanc/codes",
+    ),
+
+  /** Révoque manuellement un code (la clôture de session l'invalide déjà). */
+  revokeCode: (id: string) =>
+    apiFetch<{ status: string }>(`/api/exam-blanc/codes/${id}`, {
+      method: "DELETE",
+    }),
 };
 
 // === Secteurs d'écoles (v5 session 26 — conseillers pédagogiques) ===
@@ -1852,6 +1920,8 @@ export const api = {
   pda: pdaApi,
   cm2: cm2Api,
   examCenters: examCentersApi,
+  // Examens blancs par CENTRE — codes des présidents
+  examBlanc: examBlancApi,
   // v5 (session 26) — Secteurs d'écoles & Conseillers
   sectors: sectorsApi,
   conseillers: conseillersApi,

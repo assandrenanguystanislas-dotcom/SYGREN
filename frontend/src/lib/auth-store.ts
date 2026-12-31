@@ -34,6 +34,10 @@ interface AuthState {
 
   /** Tente une connexion et stocke le token. */
   login: (identifier: string, password: string) => Promise<User>;
+  /** Examens blancs — connexion par CODE (0011 maître / code président
+   *  généré). Identités SANS compte users : le token est seul porteur, la
+   *  nav est vide (écran dédié « Examens blancs »). */
+  examBlancLogin: (code: string) => Promise<User>;
   /** Déconnexion : purge le token et le profil. */
   logout: () => void;
   /** Déconnexion AUTOMATIQUE (inactivité 20 min) : purge + marque « session expirée ». */
@@ -80,6 +84,20 @@ export const useAuthStore = create<AuthState>()(
           // Fetch modules en arrière-plan (non bloquant)
           get().refreshModules().catch(() => {});
           return user;
+        } catch (e) {
+          set({ loading: false });
+          throw e;
+        }
+      },
+
+      examBlancLogin: async (code) => {
+        set({ loading: true });
+        try {
+          const { token, user } = await authApi.examBlancLogin(code);
+          // Identités SANS compte users : aucun module (la vue est dédiée
+          // « Examens blancs » — shell propre, hors nav dynamique).
+          set({ token, user: user as User, loading: false, modules: [], mustChangePassword: false });
+          return user as User;
         } catch (e) {
           set({ loading: false });
           throw e;

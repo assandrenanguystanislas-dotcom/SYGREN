@@ -64,6 +64,13 @@ func New(cfg *config.Config) http.Handler {
         // Public routes
         r.Get("/api/health", handlers.Health)
         r.Post("/api/auth/login", handlers.Login(cfg))
+        // Examens blancs par CENTRE — login par code d'accès (route publique,
+        // même statut que /api/auth/login) :
+        //   - code maître 0011 → rôle exam_admin (gestion « Centres
+        //     d'examens », génération des codes des présidents) ;
+        //   - code généré actif → rôle center_president (saisie des notes
+        //     des écoles de SON centre tant que la session est ouverte).
+        r.Post("/api/auth/exam-blanc", handlers.ExamBlancLogin(cfg))
         // Task 26 — auto-inscription (fin de la phase pilote) : les directeurs
         // et enseignants créent leurs accès directement depuis l'interface
         // SYGREN (code école + mot de passe standard = numéro de téléphone).
@@ -81,6 +88,11 @@ func New(cfg *config.Config) http.Handler {
                 // conseillers pourront voir seulement leurs directeurs et leurs
                 // adjoints aux directeurs ».
                 r.Use(middleware.ConseillerScope)
+                // Examens blancs par CENTRE — périmètre STRICT des identités
+                // par CODE (center_president : saisie de SON centre ;
+                // exam_admin : gestion des codes) — liste blanche, tout le
+                // reste est refusé (même pattern que ConseillerScope).
+                r.Use(middleware.ExamBlancScope)
 
                 r.Get("/api/me", handlers.Me)
                 r.Post("/api/auth/change-password", handlers.ChangePassword)
@@ -139,6 +151,21 @@ func New(cfg *config.Config) http.Handler {
                         r.Post("/api/exam-centers", handlers.CreateExamCenter)
                         r.Put("/api/exam-centers/{id}", handlers.UpdateExamCenter)
                         r.Delete("/api/exam-centers/{id}", handlers.DeleteExamCenter)
+                })
+
+                // Examens blancs par CENTRE — gestion des codes d'accès des
+                // présidents (« Saisie des notes examens blancs ») : groupes de
+                // sessions, bande déroulante des présidents, génération / liste /
+                // révocation des codes. admin + inspector (son IEP) + exam_admin
+                // (code maître 0011) — le président, lui, n'accède qu'aux routes
+                // de saisie déjà scopingées dans les handlers.
+                r.Group(func(r chi.Router) {
+                        r.Use(middleware.RequireRole(models.RoleAdmin, models.RoleInspector, models.RoleExamAdmin))
+                        r.Get("/api/exam-blanc/groups", handlers.ListExamBlancGroups)
+                        r.Get("/api/exam-blanc/presidents", handlers.ListExamBlancPresidents)
+                        r.Get("/api/exam-blanc/codes", handlers.ListExamBlancCodes)
+                        r.Post("/api/exam-blanc/codes", handlers.CreateExamBlancCode)
+                        r.Delete("/api/exam-blanc/codes/{id}", handlers.RevokeExamBlancCode)
                 })
 
                 // Secteurs d'écoles — v5 (session 26) : regroupement des écoles par

@@ -63,7 +63,22 @@ func ListExamCenters(w http.ResponseWriter, r *http.Request) {
                         return
                 }
                 query = query.Where("iep_id = ?", sch.IEPID)
-        }
+        
+	case models.RoleCenterPresident:
+		// Examens blancs par CENTRE — le président connecté par code
+		// ne voit que SON centre (celui porté par son code).
+		centerID := ctxCenterID(r)
+		if centerID == "" {
+			jsonResponse(w, http.StatusOK, map[string]interface{}{
+				"exam_centers": []interface{}{}, "count": 0,
+			})
+			return
+		}
+		query = query.Where("id = ?", centerID)
+	case models.RoleExamAdmin:
+		// Titulaire du code maître 0011 : tous les centres (comme le
+		// Super Admin) — la gestion des codes est son rôle.
+}
 
         var centers []models.ExamCenter
         if err := query.Order("position ASC, name ASC").Find(&centers).Error; err != nil {

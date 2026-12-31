@@ -7,7 +7,9 @@ export type Role =
   | "inspector"
   | "admin"
   | "parent"
-  | "conseiller"; // v5 session 26 — conseiller pédagogique de secteur
+  | "conseiller"
+  | "exam_admin" // Examens blancs — code maître 0011 (entre Admin et Directeur)
+  | "center_president"; // Examens blancs — président de centre (code généré)
 
 export const ROLE_LABELS: Record<Role, string> = {
   teacher: "Adjoint(e) au directeur",
@@ -16,6 +18,8 @@ export const ROLE_LABELS: Record<Role, string> = {
   admin: "Super-Administrateur",
   parent: "Parent",
   conseiller: "Conseiller",
+  exam_admin: "Examens blancs",
+  center_president: "Président de centre",
 };
 
 export const ROLE_DESCRIPTIONS: Record<Role, string> = {
@@ -27,7 +31,74 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   parent: "Consultation + impression du bulletin individuel de l'enfant (par matricule)",
   conseiller:
     "Suivi des écoles de son secteur — voit uniquement leurs directeurs et adjoints au directeur",
+  exam_admin:
+    "Gestion « Centres d'examens » des examens blancs — génération des codes des présidents",
+  center_president:
+    "Saisie des notes d'examen blanc des écoles de SON centre — tant que la session est ouverte",
 };
+
+// === Examens blancs PAR CENTRE — codes d'accès des présidents ===
+
+/** Groupe de sessions d'examen blanc (année + numéro) proposé au choix. */
+export interface ExamBlancGroup {
+  session_year: number;
+  eval_number: number;
+  month: number;
+  session_count: number;
+  open_count: number;
+  school_names: string;
+}
+
+/** Option de la bande déroulante « Nom et prénoms » (présidents désignés parmi les directeurs). */
+export interface ExamBlancPresidentOption {
+  id: string;
+  full_name: string;
+  school_name: string;
+}
+
+/** Code d'accès d'un président de centre (table exam_center_codes). */
+export interface ExamCenterCode {
+  id: string;
+  code: string;
+  center_id: string;
+  iep_id: string;
+  president_name: string;
+  session_month: number;
+  session_year: number;
+  eval_number: number;
+  status: "active" | "revoked";
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Code enrichi pour l'écran « Centres d'examens ». */
+export interface ExamBlancCodeWithDetails extends ExamCenterCode {
+  center_name: string;
+  open_sessions: number;
+  /** true = plus aucune session ouverte du groupe → code plus valable. */
+  expired: boolean;
+}
+
+/** Réponse du login par code (POST /api/auth/exam-blanc). */
+export interface ExamBlancLoginResponse {
+  token: string;
+  user: {
+    id: string;
+    full_name: string;
+    role: "exam_admin" | "center_president";
+    iep_id?: string | null;
+    active: boolean;
+    created_at: string;
+    updated_at: string;
+  };
+  center_id?: string;
+  center_name?: string;
+  session_month?: number;
+  session_year?: number;
+  eval_number?: number;
+  open_sessions: number;
+}
 
 // === Dossier personnel (module Utilisateurs — ÉTAT NOMINATIF DU PERSONNEL) ===
 

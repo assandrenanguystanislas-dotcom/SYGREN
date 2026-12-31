@@ -393,7 +393,9 @@ func openedCenterSchoolIDs(sessionID string) []string {
 // EXAMEN BLANC GLOBALE : l'école doit appartenir à un centre OUVERT dans la
 // session ; le directeur est en outre limité aux écoles de SON centre
 // (admin/inspection : tous les centres ouverts). L'enseignant est refusé.
-func globalSessionSchoolAllowed(role, userSchoolID, sessionID, schoolID string) bool {
+// Examens blancs par CENTRE : userCenterID est le centre porté par le code
+// du président connecté (rôle center_president — "" pour les autres rôles).
+func globalSessionSchoolAllowed(role, userSchoolID, userCenterID, sessionID, schoolID string) bool {
         if schoolID == "" {
                 return false
         }
@@ -407,6 +409,13 @@ func globalSessionSchoolAllowed(role, userSchoolID, sessionID, schoolID string) 
         if role == "director" {
                 // Le chef de centre ne travaille que dans SON centre.
                 return userSchoolID != "" && schoolExamCenterID(userSchoolID) == sec.ExamCenterID
+        }
+        if role == models.RoleCenterPresident {
+                // Le président (code) ne travaille que dans le centre de SON code,
+                // ouvert dans la session — « le code permettra à chaque président
+                // de centre d'avoir accès à son centre ».
+                return userCenterID != "" && schoolExamCenterID(schoolID) == userCenterID &&
+                        sec.ExamCenterID == userCenterID
         }
         return false
 }

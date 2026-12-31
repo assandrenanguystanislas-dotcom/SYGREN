@@ -69,6 +69,16 @@ func ListSchools(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		query = query.Where("sector_id = ?", sectorID)
+	case models.RoleCenterPresident:
+		// Examens blancs par CENTRE — le président connecté par CODE ne voit
+		// que les écoles rattachées à SON centre d'examen (grille de saisie :
+		// choisir l'école, puis la classe CM2, puis la session de l'école).
+		centerID := ctxCenterID(r)
+		if centerID == "" {
+			jsonResponse(w, http.StatusOK, map[string]interface{}{"schools": []interface{}{}, "count": 0})
+			return
+		}
+		query = query.Where("id IN ?", centerSchoolIDs(centerID))
 	}
 
 	var schools []models.School

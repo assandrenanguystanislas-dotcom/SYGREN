@@ -82,6 +82,17 @@ func Init(cfg *config.Config) error {
 
         log.Println("[DB] Migrations terminées")
 
+        // Examens blancs par CENTRE — index unique PARTIEL sur le code des
+        // présidents : un même code ne peut être ACTIF qu'une fois (les
+        // codes d'anciennes sessions clôturées / révoquées ne bloquent pas
+        // les nouveaux). GORM ne crée pas d'index partiel → SQL brut
+        // idempotent (même DDL que la synchronisation Neon avant push).
+        // Fonctionne sur PostgreSQL (Neon) ; SQLite (dev) ne supporte pas
+        // IF NOT EXISTS sur les index → erreur tolérée en dev.
+        if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_exam_center_codes_active ON exam_center_codes (code) WHERE deleted_at IS NULL AND status = 'active'`).Error; err != nil {
+                log.Println("[DB] index partiel exam_center_codes (info, dev SQLite) :", err)
+        }
+
         // Backfill PDA — la colonne kind a été introduite avec l'extension
         // « compositions mensuelles » du plan d'action : les examens créés
         // avant sont des examens blancs (saisie manuelle). Idempotent.
