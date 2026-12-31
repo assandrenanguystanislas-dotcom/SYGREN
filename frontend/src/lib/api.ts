@@ -1317,9 +1317,15 @@ export const gradeScalesApi = {
 // === Module 3 — Calcul des moyennes + classement + mentions ===
 
 export const computationApi = {
-  /** Résultats complets d'une session (moyennes, classement, mentions, stats) */
-  getSessionResults: (sessionId: string) =>
-    apiFetch<SessionResults>(`/api/computation/session/${sessionId}`),
+  /** Résultats complets d'une session (moyennes, classement, mentions, stats).
+   *  schoolId (optionnel) — sessions EXAMEN BLANC GLOBALES : restreint les
+   *  résultats à CETTE école (« chaque école consulte les résultats de son
+   *  école respective » ; pour un directeur le backend force de toute façon
+   *  SON école — le paramètre n'est qu'un raffinement admin/inspection). */
+  getSessionResults: (sessionId: string, schoolId?: string) =>
+    apiFetch<SessionResults>(
+      `/api/computation/session/${sessionId}${schoolId ? `?school_id=${encodeURIComponent(schoolId)}` : ""}`,
+    ),
   /** Bilan annuel d'un élève (agrégation des sessions de l'année) */
   getStudentAnnual: (studentId: string, year?: number) =>
     apiFetch<AnnualResult>(

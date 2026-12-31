@@ -1009,6 +1009,11 @@ export default function BulletinsPage() {
     // class_id (optionnel) : restreint l'impression à UNE classe.
     // Absent = toutes les classes (comportement historique).
     const classIdParam = params.get("class_id");
+    // school_id (optionnel) : sessions EXAMEN BLANC GLOBALES — cible l'école
+    // (« chaque école consulte les résultats de l'examen blanc de son école
+    // respective ») : classes (releve-classes exige school_id pour une
+    // session globale) + rangs (computation scoped école).
+    const schoolIdParam = params.get("school_id") ?? undefined;
     // v2 — mode PORTAIL PARENT : matricule de l'enfant présent dans l'URL
     // → un seul bulletin (UN exemplaire, format B5), données via /api/parent/…
     const matriculeParam = params.get("matricule");
@@ -1151,7 +1156,7 @@ export default function BulletinsPage() {
     //   B. résultats de la session (rangs par classe — computation)
     // B est non bloquant : s'il échoue, les bulletins s'impriment sans rang.
     const ranksPromise: Promise<SessionResults | null> = computationApi
-      .getSessionResults(sessionId)
+      .getSessionResults(sessionId, schoolIdParam)
       .catch((e) => {
         console.warn("computation/session failed (rangs indisponibles):", e);
         return null;
@@ -1161,7 +1166,7 @@ export default function BulletinsPage() {
     const prevPromise = fetchPreviousAverages(sessionId);
 
     reportsApi
-      .listReleveClasses(sessionId)
+      .listReleveClasses(sessionId, schoolIdParam)
       .then(async (cls) => {
         const classes: ClassInfo[] = (cls.classes || [])
           // Exclusions : classes exemptées de la session (directement ou

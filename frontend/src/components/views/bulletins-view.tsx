@@ -148,8 +148,12 @@ export function BulletinsView() {
   const selectedSession = sessions.find((s) => s.id === autoSessionId);
 
   const { data: resultsData, isLoading: resultsLoading } = useQuery({
-    queryKey: ["computation", "session", autoSessionId],
-    queryFn: () => computationApi.getSessionResults(autoSessionId!),
+    queryKey: ["computation", "session", autoSessionId, schoolFilter],
+    queryFn: () =>
+      computationApi.getSessionResults(
+        autoSessionId!,
+        hasSchoolSelected ? schoolFilter : undefined,
+      ),
     enabled: !!autoSessionId,
   });
 
@@ -234,7 +238,10 @@ export function BulletinsView() {
                     if (raw) token = JSON.parse(raw)?.state?.token ?? "";
                   } catch {}
                   const classParam = classFilter !== "all" ? `&class_id=${classFilter}` : "";
-                  const url = `${window.location.origin}/bulletins?session_id=${selectedSession.id}${classParam}&t=${encodeURIComponent(token)}`;
+                  // school_id : sessions EXAMEN BLANC GLOBALES — la page
+                  // d'impression cible l'école choisie (directeur = son école).
+                  const schoolParam = hasSchoolSelected ? `&school_id=${encodeURIComponent(schoolFilter)}` : "";
+                  const url = `${window.location.origin}/bulletins?session_id=${selectedSession.id}${classParam}${schoolParam}&t=${encodeURIComponent(token)}`;
                   window.open(url, "_blank");
                 }}
               >

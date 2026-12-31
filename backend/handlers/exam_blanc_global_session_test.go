@@ -380,3 +380,119 @@ func TestGlobalExamDirectorScopedToOwnCenter(t *testing.T) {
                 t.Fatalf("chef école D : attendu TRAORE LE CHEF, obtenu %q", n)
         }
 }
+
+// globalResultsRouter — routes pour les tests de résultats (lecture seule).
+func globalResultsRouter() *chi.Mux {
+        r := chi.NewRouter()
+        r.Get("/api/computation/session/{id}", GetSessionResults)
+        r.Post("/api/grades", UpsertGrade)
+        r.Post("/api/sessions/{id}/open-center", OpenExamCenter)
+        return r
+}
+
+// TestGlobalExamResultsScopedToSchool — « chaque école doit être capable de
+// consulter et voir les résultats de l'examen blanc de son école respective » :
+// le directeur d'une école d'un centre ouvert consulte la session globale et
+// ne reçoit que les résultats de SON école (élèves, statistiques, nom
+// d'école) — jamais ceux des autres écoles, même via ?school_id=. L'admin
+// voit tout par défaut et peut cibler une école via ?school_id=.
+func TestGlobalExamResultsScopedToSchool(t *testing.T) {
+        _, schA, schB, schD := setupGlobalExamDB(t)
+        r := globalResultsRouter()
+
+        // Ouverture du CENTRE ALPHA (écoles A + B) par le directeur A.
+        if rec := globalExamDo(r, "POST", "/api/sessions/eb-glob/open-center", "usr-dir-a", models.RoleDirector, schA,
+                `{"exam_center_id":"cen-alpha","chef_centre_name":"KONE ALAIN"}`); rec.Code != http.StatusOK {
+                t.Fatalf("ouverture centre : attendu 200, obtenu %d : %s", rec.Code, rec.Body.String())
+        }
+        // Notes : élève A = 15, élève B = 12.
+        if rec := globalExamDo(r, "POST", "/api/grades", "usr-dir-a", models.RoleDirector, schA,
+                `{"student_id":"st-a","subject_id":"sub-1","session_id":"eb-glob","value":15}`); rec.Code != http.StatusOK {
+                t.Fatalf("note élève A : attendu 200, obtenu %d : %s", rec.Code, rec.Body.String())
+        }
+        if rec := globalExamDo(r, "POST", "/api/grades", "usr-dir-a", models.RoleDirector, schA,
+                `{"student_id":"st-b","subject_id":"sub-1","session_id":"eb-glob","value":12}`); rec.Code != http.StatusOK {
+                t.Fatalf("note élève B : attendu 200, obtenu %d : %s", rec.Code, rec.Body.String())
+        }
+
+        // 1. Le directeur A consulte les résultats : SON école uniquement.
+        rec := globalExamDo(r, "GET", "/api/computation/session/eb-glob", "usr-dir-a", models.RoleDirector, schA, "")
+        if rec.Code != http.StatusOK {
+                t.Fatalf("résultats dir A : attendu 200, obtenu %d : %s", rec.Code, rec.Body.String())
+        }
+        var res SessionResults
+        if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+                t.Fatalf("unmarshal résultats dir A : %v", err)
+        }
+        if res.SchoolName != "ÉCOLE A" {
+                t.Fatalf("school_name dir A : attendu « ÉCOLE A », obtenu %q", res.SchoolName)
+        }
+        if len(res.Results) != 1 || res.Results[0].StudentID != "st-a" {
+                t.Fatalf("résultats dir A : attendu [st-a] uniquement, obtenu %d résultats", len(res.Results))
+        }
+        if res.Statistics.StudentCount != 1 {
+                t.Fatalf("stats dir A : attendu 1 élève, obtenu %d", res.Statistics.StudentCount)
+        }
+
+        // 2. ?school_id=sch-b IGNORÉ pour le directeur : toujours SON école
+        //    (le périmètre est une décision SERVEUR).
+        rec = globalExamDo(r, "GET", "/api/computation/session/eb-glob?school_id="+schB, "usr-dir-a", models.RoleDirector, schA, "")
+        if rec.Code != http.StatusOK {
+                t.Fatalf("résultats dir A + school_id B : attendu 200, obtenu %d : %s", rec.Code, rec.Body.String())
+        }
+        if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+                t.Fatalf("unmarshal dir A forcé : %v", err)
+        }
+        if res.SchoolName != "ÉCOLE A" || len(res.Results) != 1 || res.Results[0].StudentID != "st-a" {
+                t.Fatalf("dir A + school_id B : périmètre non forcé (%q, %d résultats)", res.SchoolName, len(res.Results))
+        }
+
+        // 3. Le directeur d'une école d'un centre NON ouvert → 403.
+        rec = globalExamDo(r, "GET", "/api/computation/session/eb-glob", "usr-dir-d", models.RoleDirector, schD, "")
+        if rec.Code != http.StatusForbidden {
+                t.Fatalf("résultats dir D (centre non ouvert) : attendu 403, obtenu %d : %s", rec.Code, rec.Body.String())
+        }
+
+        // 4. L'admin sans param : TOUTES les écoles du centre ouvert (A + B).
+        rec = globalExamDo(r, "GET", "/api/computation/session/eb-glob", "usr-admin", models.RoleAdmin, "", "")
+        if rec.Code != http.StatusOK {
+                t.Fatalf("résultats admin : attendu 200, obtenu %d : %s", rec.Code, rec.Body.String())
+        }
+        if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+                t.Fatalf("unmarshal admin : %v", err)
+        }
+        if res.SchoolName != "Session globale — tous les centres" {
+                t.Fatalf("school_name admin : attendu « Session globale — tous les centres », obtenu %q", res.SchoolName)
+        }
+        if len(res.Results) != 2 {
+                t.Fatalf("résultats admin : attendu 2 élèves (A+B), obtenu %d", len(res.Results))
+        }
+        // Chaque élève porte le nom de SON école (classes homonymes CM2/CM2).
+        for _, rSt := range res.Results {
+                want := "ÉCOLE A"
+                if rSt.StudentID == "st-b" {
+                        want = "ÉCOLE B"
+                }
+                if rSt.SchoolName != want {
+                        t.Fatalf("school_name élève %s : attendu %q, obtenu %q", rSt.StudentID, want, rSt.SchoolName)
+                }
+        }
+
+        // 5. L'admin cible l'école A via ?school_id= : résultats de A seuls.
+        rec = globalExamDo(r, "GET", "/api/computation/session/eb-glob?school_id="+schA, "usr-admin", models.RoleAdmin, "", "")
+        if rec.Code != http.StatusOK {
+                t.Fatalf("résultats admin + school_id A : attendu 200, obtenu %d : %s", rec.Code, rec.Body.String())
+        }
+        if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+                t.Fatalf("unmarshal admin ciblé : %v", err)
+        }
+        if res.SchoolName != "ÉCOLE A" || len(res.Results) != 1 || res.Results[0].StudentID != "st-a" {
+                t.Fatalf("admin ciblé A : attendu [st-a] « ÉCOLE A », obtenu %q / %d résultats", res.SchoolName, len(res.Results))
+        }
+
+        // 6. ?school_id sur une école NON participante (D, hors centre) → 400.
+        rec = globalExamDo(r, "GET", "/api/computation/session/eb-glob?school_id="+schD, "usr-admin", models.RoleAdmin, "", "")
+        if rec.Code != http.StatusBadRequest {
+                t.Fatalf("admin + school_id D (non participant) : attendu 400, obtenu %d : %s", rec.Code, rec.Body.String())
+        }
+}

@@ -5979,3 +5979,19 @@ Task: « Centres d'examens » dans la SAISIE DES NOTES (entre École et Classe) 
 - TRI STABLE : matières hors liste canonique (création future, renommage) passent en fin de liste dans leur ordre d'entrée — jamais perdues ni masquées ; classe hors CP1…CM2 → liste inchangée ; l'entrée n'est pas mutée (Total/Average pré-calculés préservés — sommes indépendantes de l'ordre).
 - TESTS NOUVEAUX subject_order_test.go (8) : CP (ordre saisie exact), CE/CM, CM2 exam blanc avec EPS en fin, CM2 composition sans EPS, normalisation accents/casse/séparateurs, matière inconnue conservée, classe inconnue inchangée, entrée non mutée) PASS ; go build + go vet + go test ./... 0 erreur (tous les tests anciens inclus).
 - AUCUNE modification frontend (l'ordre vient du backend JSON) ; aucune modification de schéma → RIEN à synchroniser sur Neon ; go.mod : golang.org/x/text promu indirect → direct (déjà dans go.sum, même version).
+
+## Task ID: exam-blanc-resultats-ecole (2026-12-31)
+
+### Demande utilisateur
+« chaque ecole doit etre capable de consulter et voir les resultats de l'examen blanc de son ecole respective »
+
+### Constat
+La session Examen Blanc est GLOBALE (school_id='') : GetSessionResults renvoyait à CHACUN (directeur compris) les résultats de TOUTES les écoles des centres ouverts mélangés — statistiques agrégées de tout le monde, classes homonymes indiscernables (CM2, CM2, …), nom affiché « Session globale — tous les centres ». Une école ne pouvait donc pas consulter les résultats de SON école respective.
+
+### Livré
+- BACKEND : computeSessionResults → wrapper sur NOUVELLE computeSessionResultsScoped(sessionID, scopeSchoolID) — scope non vide restreint une session GLOBALE aux classes de CETTE école (école doit PARTICIPER : école d'un centre ouvert, sinon erreur), nom d'école affiché à la place de « Session globale » ; tous les appelants existants (relevés, synthèse, bulletins annuels, dashboard, backfill, portail parent) passent par le wrapper sans scope = comportement inchangé.
+- GetSessionResults : PÉRIMÈTRE ÉCOLE serveur — directeur FORCÉ aux résultats de SON école (décision serveur, paramètre client ignoré) ; admin/inspection peuvent cibler ?school_id= (école participante exigée → 400 sinon) ; sessions par école : scope ignoré.
+- StudentResult + SchoolName (json school_name) : chaque élève porte le nom de SON école — sessions GLOBALES sans focus : le sélecteur de classe distingue les classes homonymes (« CM2 · ÉCOLE B ») ; liste des sessions : libellé « Session globale » quand school_name vide + school_id vide.
+- FRONTEND : results-view + bulletins-view transmettent school_id (queryKey inclut schoolFilter) ; navigation /bulletins thread school_id ; page d'impression bulletins lit ?school_id= et le passe à listReleveClasses (exige school_id pour une session globale — les bulletins de la session globale devenaient inaccessibles) ET getSessionResults (rangs de l'école) ; evolution.ts inchangé (le serveur force le périmètre du directeur).
+- TEST NOUVEAU TestGlobalExamResultsScopedToSchool (dir A → uniquement son école : 1 élève, stats 1, nom « ÉCOLE A » ; ?school_id=B ignoré pour lui ; dir d'un centre non ouvert → 403 ; admin → A+B « Session globale — tous les centres » avec school_name par élève ; admin ciblé A → A seul ; école non participante → 400) PASS ; go build/vet + go test ./... 0 erreur ; tsc --noEmit 0 erreur.
+- AUCUNE modification de schéma → rien à synchroniser sur Neon.

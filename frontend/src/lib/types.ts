@@ -926,6 +926,9 @@ export interface StudentResult {
   class_id?: string;
   class_level?: string; // CP | CE | CM
   average_scale?: number; // 10 (CP) ou 20 (CE/CM) — par élève
+  /** Sessions GLOBALES (examen blanc) : école de la classe — distingue
+   *  les classes homonymes d'écoles différentes dans les sélecteurs. */
+  school_name?: string;
   subject_grades: SubjectGrade[];
   average: number;
   has_average: boolean;

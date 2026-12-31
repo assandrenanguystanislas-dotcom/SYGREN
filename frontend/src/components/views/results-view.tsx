@@ -185,10 +185,19 @@ function ResultsRankingView() {
   const autoSessionId = selectedSessionId;
   const selectedSession = sessions.find((s) => s.id === autoSessionId);
 
-  // Charger les résultats : seulement si une session est explicitement choisie
+  // Charger les résultats : seulement si une session est explicitement choisie.
+  // Sessions EXAMEN BLANC GLOBALES : on transmet school_id → le backend
+  // restreint les résultats à CETTE école (« chaque école consulte les
+  // résultats de l'examen blanc de son école respective ») ; pour un
+  // directeur le serveur force de toute façon SON école. Sessions par
+  // école : le paramètre est ignoré (périmètre déjà celui de la session).
   const { data: results, isLoading: resultsLoading, error } = useQuery({
-    queryKey: ["computation", "session", autoSessionId],
-    queryFn: () => computationApi.getSessionResults(autoSessionId!),
+    queryKey: ["computation", "session", autoSessionId, schoolFilter],
+    queryFn: () =>
+      computationApi.getSessionResults(
+        autoSessionId!,
+        hasSchoolSelected ? schoolFilter : undefined,
+      ),
     enabled: !!autoSessionId,
   });
 
@@ -199,15 +208,26 @@ function ResultsRankingView() {
     return results.results.filter((r) => r.class_id === classFilter);
   }, [results, classFilter]);
 
-  // Liste des classes présentes dans les résultats (pour le select classe)
+  // Liste des classes présentes dans les résultats (pour le select classe).
+  // Sessions GLOBALES sans focus école : plusieurs écoles partagent des
+  // libellés identiques (CM2, CM2, …) — on suffixe « · École » pour
+  // distinguer les entrées homonymes du sélecteur.
   const classesInResults = useMemo(() => {
-    const seen = new Map<string, string>();
+    const seen = new Map<string, { name: string; school?: string }>();
     for (const r of results?.results ?? []) {
       if (r.class_id && r.class_name && !seen.has(r.class_id)) {
-        seen.set(r.class_id, r.class_name);
+        seen.set(r.class_id, { name: r.class_name, school: r.school_name });
       }
     }
-    return Array.from(seen.entries()).map(([id, name]) => ({ id, name }));
+    const nameCounts = new Map<string, number>();
+    for (const { name } of seen.values()) {
+      nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+    }
+    return Array.from(seen.entries()).map(([id, { name, school }]) => ({
+      id,
+      name:
+        (nameCounts.get(name) ?? 0) > 1 && school ? `${name} · ${school}` : name,
+    }));
   }, [results]);
 
   // États de la cascade stricte :
@@ -479,7 +499,7 @@ function ResultsRankingView() {
                     const c = SESSION_STATUS_CONFIG[s.status as keyof typeof SESSION_STATUS_CONFIG];
                     return (
                       <SelectItem key={s.id} value={s.id}>
-                        {monthLabel(s.month)} {s.year} — {s.school_name ?? "École"} ({c.label})
+                        {monthLabel(s.month)} {s.year} — {s.school_name || (s.school_id ? "École" : "Session globale")} ({c.label})
                       </SelectItem>
                     );
                   })}

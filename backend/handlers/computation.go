@@ -65,6 +65,7 @@ type StudentResult struct {
         ClassID       string         `json:"class_id"`
         ClassLevel    string         `json:"class_level"`   // CP | CE | CM
         AverageScale  int            `json:"average_scale"` // 10 (CP/CE) ou 20 (CM)
+        SchoolName    string         `json:"school_name"`   // école de la classe — sessions GLOBALES : distingue les classes homonymes d'écoles différentes
         SubjectGrades []SubjectGrade `json:"subject_grades"`
         Average       float64        `json:"average"`     // moyenne pondérée
         HasAverage    bool           `json:"has_average"` // false si aucune note
@@ -193,7 +194,21 @@ type studentWithClass struct {
 //  5. Calcule la moyenne de chaque élève (pondérée par coef)
 //  6. Effectue le classement PAR CLASSE (CP1 vs CP1, CM2 vs CM2, etc.)
 //  7. Agrège les statistiques au niveau de l'école
+// computeSessionResults — résultats complets d'une session (toutes les
+// écoles participantes pour une session GLOBALE). Passage par
+// computeSessionResultsScoped sans restriction d'école.
 func computeSessionResults(sessionID string) (*SessionResults, error) {
+        return computeSessionResultsScoped(sessionID, "")
+}
+
+// computeSessionResultsScoped — variante avec PÉRIMÈTRE ÉCOLE pour les
+// sessions EXAMEN BLANC GLOBALES : « chaque école doit être capable de
+// consulter et voir les résultats de l'examen blanc de son école respective »
+// — scopeSchoolID non vide restreint le calcul aux classes de CETTE école
+// (le nom de l'école remplace « Session globale — tous les centres » dans
+// l'en-tête). Session rattachée à une école (school_id non vide) : scope
+// ignoré — le périmètre est déjà celui de l'école de la session.
+func computeSessionResultsScoped(sessionID, scopeSchoolID string) (*SessionResults, error) {
         // 1. Charger la session + école
         var session models.EvaluationSession
         if err := database.DB.First(&session, "id = ?", sessionID).Error; err != nil {
@@ -201,12 +216,14 @@ func computeSessionResults(sessionID string) (*SessionResults, error) {
         }
         schoolName := ""
         var classes []models.Class
+        schoolNameByID := make(map[string]string) // sessions GLOBALES : nom par école (classes homonymes)
         if session.SchoolID != "" {
                 var school models.School
                 if err := database.DB.First(&school, "id = ?", session.SchoolID).Error; err != nil {
                         return nil, fmt.Errorf("école introuvable")
                 }
                 schoolName = school.Name
+                schoolNameByID[school.ID] = school.Name
                 // 2. Charger les classes actives de l'école
                 if err := database.DB.Where("school_id = ? AND active = ?", session.SchoolID, true).
                         Order("name ASC").Find(&classes).Error; err != nil {
@@ -219,10 +236,34 @@ func computeSessionResults(sessionID string) (*SessionResults, error) {
                 // (l'ouverture d'un centre enclenche toutes ses écoles).
                 schoolName = "Session globale — tous les centres"
                 schoolIDs := openedCenterSchoolIDs(session.ID)
+                if scopeSchoolID != "" {
+                        // Périmètre école : l'école doit PARTICIPER à la session
+                        // (école d'un centre ouvert) — sinon refus.
+                        participating := false
+                        for _, id := range schoolIDs {
+                                if id == scopeSchoolID {
+                                        participating = true
+                                        break
+                                }
+                        }
+                        if !participating {
+                                return nil, fmt.Errorf("cette école ne participe pas à cette session (centre d'examen non ouvert)")
+                        }
+                        schoolIDs = []string{scopeSchoolID}
+                        var scopedSchool models.School
+                        if err := database.DB.First(&scopedSchool, "id = ?", scopeSchoolID).Error; err == nil {
+                                schoolName = scopedSchool.Name
+                        }
+                }
                 if len(schoolIDs) > 0 {
                         if err := database.DB.Where("school_id IN ? AND active = ?", schoolIDs, true).
                                 Order("name ASC").Find(&classes).Error; err != nil {
                                 return nil, err
+                        }
+                        var schools []models.School
+                        database.DB.Where("id IN ?", schoolIDs).Select("id", "name").Find(&schools)
+                        for _, s := range schools {
+                                schoolNameByID[s.ID] = s.Name
                         }
                 }
         }
@@ -310,6 +351,7 @@ func computeSessionResults(sessionID string) (*SessionResults, error) {
                         ClassID:       cls.ID,
                         ClassLevel:    cls.Level,
                         AverageScale:  int(averageScale),
+                        SchoolName:    schoolNameByID[cls.SchoolID],
                         SubjectGrades: make([]SubjectGrade, 0, len(subjects)),
                         TotalSubjects: len(subjects),
                 }
@@ -546,12 +588,35 @@ func GetSessionResults(w http.ResponseWriter, r *http.Request) {
         }
 
         // Vérifier l'accès (RBAC par périmètre)
-        if _, err := getSessionForUser(r, sessionID); err != nil {
+        session, err := getSessionForUser(r, sessionID)
+        if err != nil {
                 middleware.JSONError(w, err.Error(), http.StatusForbidden)
                 return
         }
 
-        results, err := computeSessionResults(sessionID)
+        // PÉRIMÈTRE ÉCOLE — « chaque école doit être capable de consulter et
+        // voir les résultats de l'examen blanc de son école respective » :
+        // sessions EXAMEN BLANC GLOBALES — le directeur est FORCÉ aux
+        // résultats de SON école (décision serveur, le paramètre client est
+        // ignoré) ; admin/inspection peuvent cibler une école via
+        // ?school_id= (sinon : tous les centres ouverts). Sessions par
+        // école : scope ignoré (périmètre déjà celui de la session).
+        scope := ""
+        if session.SchoolID == "" {
+                switch ctxRole(r) {
+                case "admin", "inspector":
+                        if s := r.URL.Query().Get("school_id"); s != "" {
+                                if !globalSessionSchoolAllowed(ctxRole(r), "", sessionID, s) {
+                                        middleware.JSONError(w, "cette école ne participe pas à cette session (centre d'examen non ouvert)", http.StatusBadRequest)
+                                        return
+                                }
+                                scope = s
+                        }
+                case "director":
+                        scope = ctxSchoolID(r)
+                }
+        }
+        results, err := computeSessionResultsScoped(sessionID, scope)
         if err != nil {
                 middleware.JSONError(w, err.Error(), http.StatusInternalServerError)
                 return
