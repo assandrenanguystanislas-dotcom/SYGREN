@@ -263,10 +263,15 @@ func buildReleveData(session models.EvaluationSession, classID string) (ReleveDa
                         Grades:       []ReleveSubjectGrade{},
                 }
                 if res, ok := resultByStudentID[st.ID]; ok {
-                        // Construire les notes par matière (on garde l'ordre du backend).
+                        // Construire les notes par matière dans l'ORDRE
+                        // PÉDAGOGIQUE de la classe — identique à la grille de
+                        // saisie (« l'ordre de saisies des notes doit aussi
+                        // être pareil sur les relevés des notes du CP1 au
+                        // CM2 » : CP Copie→Poésie/Chant, CE/CM Exploitation→
+                        // Mathématiques, exam blanc CM2 + EPS en fin).
                         total := 0.0
                         coefSum := 0.0
-                        for _, sg := range res.SubjectGrades {
+                        for _, sg := range orderSubjectGradesForClass(res.SubjectGrades, class.Name) {
                                 rg := ReleveSubjectGrade{
                                         SubjectName: sg.SubjectName,
                                         MaxScore:    sg.MaxScore,
